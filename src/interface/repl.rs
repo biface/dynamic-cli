@@ -333,8 +333,10 @@ impl Validator for DcliHelper {}
 /// input error, a handler that exits the process, a panic or a signal
 /// leaves the file as it was at startup.
 ///
-/// Lines containing a `secure: true` argument are never added to history.
-/// Lines that fail to parse and directive lines are not added either.
+/// Lines holding a value for a `secure: true` argument, or for a
+/// `secure: true` sub-parameter of a repeatable option, are never added to
+/// history. Lines that fail to parse and directive lines are not added
+/// either.
 pub struct ReplInterface {
     /// Shared command registry — single source of truth for names, aliases,
     /// definitions, and handlers.
@@ -818,10 +820,11 @@ impl ReplInterface {
     /// a failing line is reported inline (via [`display_error`]) and the
     /// load always continues, then prints a `succeeded/attempted` summary.
     ///
-    /// Loaded lines follow the REPL's scalar-only parsing path, not
-    /// `run_script()`'s typed/repeatable-options path, and are not added to
-    /// history. A script that loads itself (directly or through another
-    /// file) recurses until the file handle limit or the stack is
+    /// Loaded lines go through the same path as typed lines: repeatable
+    /// options are kept, and each line holds a single command — there is
+    /// no chaining, unlike `run_script()`. The `:load` line itself is not
+    /// added to history. A script that loads itself (directly or through
+    /// another file) recurses until the file handle limit or the stack is
     /// exhausted: no cycle detection is implemented.
     fn load_script(&mut self, path: &str) -> Result<()> {
         let content = std::fs::read_to_string(path).map_err(|e| {
@@ -866,16 +869,15 @@ impl ReplInterface {
         Ok(())
     }
 
-    /// Check whether a parsed command involves at least one secure argument.
+    /// Check whether a parsed command holds at least one secure value.
     ///
     /// Looks up the command definition in `self.config` (if available) and
-    /// returns `true` when any argument name present in `parsed_args` is
-    /// marked `secure: true` in the YAML schema.
-    fn has_secure_arg(
-        &self,
-        command_name: &str,
-        parsed_args: &std::collections::HashMap<String, String>,
-    ) -> bool {
+    /// returns `true` when `parsed_args` holds a value for:
+    /// - a positional argument marked `secure: true`, or
+    /// - a sub-parameter marked `secure: true` in the `option_parameters`
+    ///   of a repeatable option, for the discriminant of one of its
+    ///   occurrences.
+    fn has_secure_arg(&self, command_name: &str, parsed_args: &ParsedArgs) -> bool {
         let config = match &self.config {
             Some(c) => c,
             None => return false,
@@ -886,10 +888,29 @@ impl ReplInterface {
             None => return false,
         };
 
-        cmd_def
+        let secure_argument = cmd_def
             .arguments
             .iter()
-            .any(|arg| arg.secure && parsed_args.contains_key(&arg.name))
+            .any(|arg| arg.secure && parsed_args.get_scalar(&arg.name).is_some());
+
+        let secure_sub_parameter = cmd_def.options.iter().any(|option| {
+            parsed_args
+                .get_repeated(&option.name)
+                .unwrap_or_default()
+                .iter()
+                .any(|occurrence| {
+                    option
+                        .option_parameters
+                        .get(&occurrence.discriminant)
+                        .is_some_and(|params| {
+                            params
+                                .iter()
+                                .any(|p| p.secure && occurrence.params.contains_key(&p.name))
+                        })
+                })
+        });
+
+        secure_argument || secure_sub_parameter
     }
 
     /// Get the history file path for this application.
@@ -1101,9 +1122,14 @@ impl ReplInterface {
     /// `--help` and `-h` requests are intercepted before dispatch.
     /// Directives are handled earlier, by [`handle_line`][Self::handle_line].
     ///
+    /// Arguments are parsed with
+    /// [`ReplParser::parse_line_typed`], so repeatable options reach the
+    /// handler as they do in CLI mode.
+    ///
     /// History is written here — after successful parsing — so that:
     /// - Failed or invalid commands are never persisted.
-    /// - Lines containing a `secure: true` argument are silently omitted.
+    /// - Lines holding a secure value (argument or sub-parameter) are
+    ///   silently omitted.
     fn execute_line(&mut self, line: &str) -> Result<()> {
         if let Some(output) = self.try_handle_help(line) {
             print!("{}", output);
@@ -1112,11 +1138,11 @@ impl ReplInterface {
 
         let parser = ReplParser::new(&self.registry);
         let parsed = parser
-            .parse_line(line)
+            .parse_line_typed(line)
             .map_err(|e| self.complete_unknown_command(e))?;
 
         // Write to history only on successful parse and when no secure
-        // argument is present in the parsed command.
+        // value is present in the parsed command.
         if !self.has_secure_arg(&parsed.command_name, &parsed.arguments) {
             let _ = self.editor.add_history_entry(line);
         }
@@ -1127,17 +1153,13 @@ impl ReplInterface {
         // next line is even read, so there is no other async task waiting
         // that `block_on` could starve.
         //
-        // Wrapped via `from_scalars`: `ReplParser::parse_line` still
-        // produces a plain `HashMap<String, String>`: repeatable options
-        // have no interactive REPL-typing use case, see DD-024 (#21). Every
-        // handler receives `&ParsedArgs`
-        // regardless of dispatch path (#39); the REPL path just never
-        // populates `ParsedValue::Repeated` entries.
-        let parsed_args = ParsedArgs::from_scalars(parsed.arguments);
+        // The typed parse keeps repeatable options, which the scalar-only
+        // path used to drop: DD-024 (#21), revised in #106.
+        let parsed_args = &parsed.arguments;
         if let Some(handler) = self.registry.get_handler_sync(&parsed.command_name) {
-            handler.execute(&mut *self.context, &parsed_args)?;
+            handler.execute(&mut *self.context, parsed_args)?;
         } else if let Some(handler) = self.registry.get_handler_async(&parsed.command_name) {
-            futures::executor::block_on(handler.execute(&mut *self.context, &parsed_args))?;
+            futures::executor::block_on(handler.execute(&mut *self.context, parsed_args))?;
         } else {
             return Err(DynamicCliError::Execution(
                 ExecutionError::handler_not_found(&parsed.command_name, "unknown"),
@@ -1740,7 +1762,7 @@ mod tests {
         let mut args = HashMap::new();
         args.insert("password".to_string(), "secret".to_string());
 
-        assert!(!repl.has_secure_arg("login", &args));
+        assert!(!repl.has_secure_arg("login", &ParsedArgs::from_scalars(args)));
     }
 
     #[test]
@@ -1754,7 +1776,7 @@ mod tests {
         let mut args = HashMap::new();
         args.insert("loud".to_string(), "true".to_string());
 
-        assert!(!repl.has_secure_arg("hello", &args));
+        assert!(!repl.has_secure_arg("hello", &ParsedArgs::from_scalars(args)));
     }
 
     #[test]
@@ -1768,7 +1790,7 @@ mod tests {
         args.insert("username".to_string(), "alice".to_string());
         args.insert("password".to_string(), "secret".to_string());
 
-        assert!(repl.has_secure_arg("login", &args));
+        assert!(repl.has_secure_arg("login", &ParsedArgs::from_scalars(args)));
     }
 
     #[test]
@@ -1782,7 +1804,7 @@ mod tests {
         let mut args = HashMap::new();
         args.insert("username".to_string(), "alice".to_string());
 
-        assert!(!repl.has_secure_arg("login", &args));
+        assert!(!repl.has_secure_arg("login", &ParsedArgs::from_scalars(args)));
     }
 
     #[test]
@@ -1795,7 +1817,7 @@ mod tests {
         let mut args = HashMap::new();
         args.insert("password".to_string(), "secret".to_string());
 
-        assert!(!repl.has_secure_arg("nonexistent", &args));
+        assert!(!repl.has_secure_arg("nonexistent", &ParsedArgs::from_scalars(args)));
     }
 
     // ── Secure argument history filtering ─────────────────────────────────────
@@ -1850,6 +1872,243 @@ mod tests {
             in_history,
             "non-secure command line must be written to history"
         );
+    }
+
+    // ── Repeatable options on the REPL path — #106 ──────────────────────────
+
+    /// Context recording, for every `config` call, the `name` of each
+    /// `--model species` occurrence and the `url` of each `--model
+    /// remote` occurrence, in the order received.
+    #[derive(Default)]
+    struct ModelContext {
+        received: Vec<Vec<String>>,
+    }
+
+    impl ExecutionContext for ModelContext {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    struct ModelHandler;
+
+    impl crate::executor::CommandHandler for ModelHandler {
+        fn execute(&self, context: &mut dyn ExecutionContext, args: &ParsedArgs) -> Result<()> {
+            let values = args
+                .get_repeated("model")
+                .unwrap_or_default()
+                .iter()
+                .map(|occ| {
+                    let key = if occ.discriminant == "species" {
+                        "name"
+                    } else {
+                        "url"
+                    };
+                    format!("{}:{}", occ.discriminant, occ.params[key])
+                })
+                .collect();
+            crate::context::downcast_mut::<ModelContext>(context)
+                .expect("Failed to downcast context")
+                .received
+                .push(values);
+            Ok(())
+        }
+    }
+
+    /// `config` command with a repeatable `--model` option: discriminant
+    /// `species` (required `name`) and discriminant `remote` (required
+    /// `url`, optional `token` marked `secure: true`).
+    fn model_command() -> CommandDefinition {
+        let param = |name: &str, required: bool, secure: bool| ArgumentDefinition {
+            name: name.to_string(),
+            arg_type: ArgumentType::String,
+            required,
+            description: name.to_string(),
+            validation: vec![],
+            secure,
+        };
+
+        CommandDefinition {
+            name: "config".to_string(),
+            aliases: vec![],
+            description: "Configure the model".to_string(),
+            required: false,
+            arguments: vec![],
+            options: vec![OptionDefinition {
+                name: "model".to_string(),
+                short: None,
+                long: Some("model".to_string()),
+                option_type: ArgumentType::String,
+                required: false,
+                default: None,
+                description: "Model component".to_string(),
+                choices: vec!["species".to_string(), "remote".to_string()],
+                repeatable: true,
+                option_parameters: HashMap::from([
+                    ("species".to_string(), vec![param("name", true, false)]),
+                    (
+                        "remote".to_string(),
+                        vec![param("url", true, false), param("token", false, true)],
+                    ),
+                ]),
+            }],
+            implementation: "config_handler".to_string(),
+            continue_on_failure: false,
+            requires_success: false,
+        }
+    }
+
+    fn model_registry() -> CommandRegistry {
+        let mut registry = CommandRegistry::new();
+        registry
+            .register_sync(model_command(), Box::new(ModelHandler))
+            .unwrap();
+        registry
+    }
+
+    fn model_repl() -> ReplInterface {
+        use crate::config::schema::Metadata;
+
+        let config = CommandsConfig {
+            metadata: Metadata {
+                version: "1.0.0".to_string(),
+                prompt: "chrom".to_string(),
+                prompt_suffix: " > ".to_string(),
+            },
+            commands: vec![model_command()],
+            global_options: vec![],
+            directives: vec![],
+        };
+        ReplInterface::new(
+            model_registry(),
+            Box::new(ModelContext::default()),
+            "test".to_string(),
+            Some(config),
+            None,
+        )
+        .unwrap()
+    }
+
+    fn model_received(repl: &ReplInterface) -> Vec<Vec<String>> {
+        crate::context::downcast_ref::<ModelContext>(&*repl.context)
+            .unwrap()
+            .received
+            .clone()
+    }
+
+    fn in_history(repl: &ReplInterface, line: &str) -> bool {
+        let history = repl.editor.history();
+        (0..history.len()).any(|i| {
+            history
+                .get(i, rustyline::history::SearchDirection::Forward)
+                .ok()
+                .flatten()
+                .is_some_and(|e| e.entry.as_ref() == line)
+        })
+    }
+
+    #[test]
+    fn test_typed_line_passes_repeatable_occurrences_to_handler() {
+        let mut repl = model_repl();
+
+        let line = "config --model species name=Ascorbic --model species name=Citric";
+        assert_eq!(repl.handle_line(line).unwrap(), SessionControl::Continue);
+
+        assert_eq!(
+            model_received(&repl),
+            vec![vec![
+                "species:Ascorbic".to_string(),
+                "species:Citric".to_string()
+            ]]
+        );
+        assert!(in_history(&repl, line));
+    }
+
+    #[test]
+    fn test_load_passes_repeatable_occurrences_to_handler() {
+        let mut repl = model_repl();
+
+        let script = write_script(
+            "config --model species name=Ascorbic
+             config --model species name=Citric --model remote url=https://h.io
+",
+        );
+        let line = format!(":load {}", script.path().display());
+
+        assert_eq!(repl.handle_line(&line).unwrap(), SessionControl::Continue);
+        assert_eq!(
+            model_received(&repl),
+            vec![
+                vec!["species:Ascorbic".to_string()],
+                vec![
+                    "species:Citric".to_string(),
+                    "remote:https://h.io".to_string()
+                ],
+            ]
+        );
+    }
+
+    #[test]
+    fn test_repeatable_option_errors_match_cli_errors() {
+        use crate::interface::CliInterface;
+
+        let cases = [
+            // unknown discriminant
+            "config --model reaction name=A",
+            // unknown key
+            "config --model species name=A colour=red",
+            // missing required key
+            "config --model remote token=abc",
+            // strictly identical occurrences
+            "config --model species name=A --model species name=A",
+        ];
+
+        for line in cases {
+            let mut repl = model_repl();
+            let repl_error = repl.execute_line(line).unwrap_err();
+
+            let cli = CliInterface::new(model_registry(), Box::new(ModelContext::default()));
+            let args: Vec<String> = line.split_whitespace().map(String::from).collect();
+            let cli_error = cli.run(args).unwrap_err();
+
+            assert_eq!(
+                format!("{:?}", repl_error),
+                format!("{:?}", cli_error),
+                "error differs between REPL and CLI for: {}",
+                line
+            );
+            assert!(model_received(&repl).is_empty());
+        }
+    }
+
+    #[test]
+    fn test_line_with_secure_sub_parameter_stays_out_of_history() {
+        let mut repl = model_repl();
+
+        let secure = "config --model remote url=https://h.io token=abc";
+        let plain = "config --model remote url=https://h.io";
+        repl.execute_line(secure).unwrap();
+        repl.execute_line(plain).unwrap();
+
+        assert!(!in_history(&repl, secure), "secure sub-parameter leaked");
+        assert!(in_history(&repl, plain));
+        // The command itself still ran both times.
+        assert_eq!(model_received(&repl).len(), 2);
+    }
+
+    #[test]
+    fn test_has_secure_arg_ignores_secure_key_of_another_discriminant() {
+        // `token` is secure for `remote` only: a `species` occurrence
+        // never makes the line secure.
+        let repl = model_repl();
+        let parsed = ReplParser::new(&repl.registry)
+            .parse_line_typed("config --model species name=A")
+            .unwrap();
+
+        assert!(!repl.has_secure_arg("config", &parsed.arguments));
     }
 
     // ── :load (#41 scope extension) ─────────────────────────────────────────
@@ -1969,8 +2228,8 @@ mod tests {
     #[test]
     fn test_repl_line_is_never_chained_across_multiple_commands() {
         // execute_line() (and, through it, :load) goes through
-        // ReplParser::parse_line() -> CliParser::parse() (the scalar,
-        // method predating DD-026 (#52)) — never CliInterface::dispatch()'s
+        // ReplParser::parse_line_typed() -> CliParser::parse_typed(), which
+        // raises on arity overflow — never CliInterface::dispatch()'s
         // segmentation. A line naming two registered commands back to
         // back must therefore still be read as ONE command whose arity
         // is exceeded by the second name, exactly as before chaining
