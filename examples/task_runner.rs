@@ -6,6 +6,8 @@
 //! - Custom validation
 //! - Advanced statistics
 //! - Business logic implementation
+//! - A repeatable option with sub-parameters (`add --notify`), one of them
+//!   marked `secure: true` and kept out of the REPL history
 //!
 //! # Usage
 //!
@@ -15,6 +17,7 @@
 //!
 //! # CLI mode
 //! cargo run --example task_runner -- add "Write documentation" --priority high
+//! cargo run --example task_runner -- add "Ship" --notify email to=me@example.org
 //! cargo run --example task_runner -- list
 //! cargo run --example task_runner -- complete 1
 //! ```
@@ -69,16 +72,19 @@ struct Task {
     description: String,
     priority: Priority,
     completed: bool,
+    /// Who to notify on completion, one entry per `--notify` occurrence
+    notifications: Vec<String>,
 }
 
 impl Task {
     /// Create a new task
-    fn new(id: usize, description: String, priority: Priority) -> Self {
+    fn new(id: usize, description: String, priority: Priority, notifications: Vec<String>) -> Self {
         Self {
             id,
             description,
             priority,
             completed: false,
+            notifications,
         }
     }
 
@@ -114,11 +120,16 @@ struct TaskRunnerContext {
 
 impl TaskRunnerContext {
     /// Add a new task
-    fn add_task(&mut self, description: String, priority: Priority) -> usize {
+    fn add_task(
+        &mut self,
+        description: String,
+        priority: Priority,
+        notifications: Vec<String>,
+    ) -> usize {
         let id = self.next_id;
         self.next_id += 1;
 
-        let task = Task::new(id, description, priority);
+        let task = Task::new(id, description, priority, notifications);
         self.tasks.push(task);
 
         id
@@ -278,11 +289,33 @@ impl CommandHandler for AddCommand {
         let priority_str = args.get_scalar("priority").unwrap_or("medium");
         let priority = Priority::from_str(priority_str)?;
 
+        // Collect notifications: one occurrence per `--notify`, in the
+        // order typed. The webhook token is never displayed.
+        let notifications: Vec<String> = args
+            .get_repeated("notify")
+            .unwrap_or_default()
+            .iter()
+            .map(|occurrence| match occurrence.discriminant.as_str() {
+                "email" => format!("email {}", occurrence.params["to"]),
+                _ => {
+                    let token = if occurrence.params.contains_key("token") {
+                        " (with token)"
+                    } else {
+                        ""
+                    };
+                    format!("webhook {}{}", occurrence.params["url"], token)
+                }
+            })
+            .collect();
+
         // Add task
-        let id = ctx.add_task(description.to_string(), priority);
+        let id = ctx.add_task(description.to_string(), priority, notifications.clone());
 
         println!("✓ Task added with ID {}: {}", id, description);
         println!("  Priority: {}", priority.as_str());
+        for notification in &notifications {
+            println!("  Notify:   {}", notification);
+        }
 
         Ok(())
     }
@@ -327,6 +360,9 @@ impl CommandHandler for ListCommand {
 
         for task in &tasks {
             println!("  [{}] {}", task.id, task.format());
+            for notification in &task.notifications {
+                println!("        notify: {}", notification);
+            }
         }
 
         println!();
