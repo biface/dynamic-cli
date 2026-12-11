@@ -4,6 +4,10 @@
 //! command lines. It works with the [`CommandRegistry`] to resolve command
 //! names and aliases, then delegates to [`CliParser`] for argument parsing.
 //!
+//! Two entry points share that path: [`ReplParser::parse_line`] returns
+//! string values only, [`ReplParser::parse_line_typed`] also keeps
+//! repeatable options. The REPL interface uses the typed one.
+//!
 //! # Example
 //!
 //! ```
@@ -49,8 +53,10 @@
 //! assert_eq!(parsed.command_name, "hello");
 //! ```
 
+use crate::config::schema::CommandDefinition;
 use crate::error::{ParseError, Result};
 use crate::parser::cli_parser::CliParser;
+use crate::parser::ParsedArgs;
 use crate::registry::CommandRegistry;
 use std::collections::HashMap;
 
@@ -88,7 +94,8 @@ pub struct ReplParser<'a> {
 /// Parsed REPL command
 ///
 /// Contains the resolved command name and parsed arguments.
-/// This structure is the output of [`ReplParser::parse_line`].
+/// This structure is the output of [`ReplParser::parse_line`]; see
+/// [`ParsedTypedCommand`] for the form that keeps repeatable options.
 ///
 /// # Fields
 ///
@@ -121,6 +128,38 @@ pub struct ParsedCommand {
     pub arguments: HashMap<String, String>,
 }
 
+/// Parsed REPL command, repeatable options included
+///
+/// Output of [`ReplParser::parse_line_typed`]. Same role as
+/// [`ParsedCommand`], but `arguments` is a [`ParsedArgs`]: scalar values
+/// through [`ParsedArgs::get_scalar`], every occurrence of a repeatable
+/// option through [`ParsedArgs::get_repeated`]. It can be handed to a
+/// command handler as is.
+///
+/// # Example
+///
+/// ```
+/// use dynamic_cli::parser::repl_parser::ParsedTypedCommand;
+/// use dynamic_cli::parser::ParsedArgs;
+///
+/// let parsed = ParsedTypedCommand {
+///     command_name: "process".to_string(),
+///     arguments: ParsedArgs::from_scalars(
+///         [("input".to_string(), "file.txt".to_string())].into_iter().collect(),
+///     ),
+/// };
+///
+/// assert_eq!(parsed.arguments.get_scalar("input"), Some("file.txt"));
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParsedTypedCommand {
+    /// The canonical command name (after alias resolution)
+    pub command_name: String,
+
+    /// Parsed arguments and options, repeatable options included
+    pub arguments: ParsedArgs,
+}
+
 impl<'a> ReplParser<'a> {
     /// Create a new REPL parser with the given registry
     ///
@@ -147,6 +186,10 @@ impl<'a> ReplParser<'a> {
     /// The line is split into tokens, the first token is resolved as
     /// a command name (or alias), and remaining tokens are parsed
     /// as arguments and options.
+    ///
+    /// Values come back as plain strings, through [`CliParser::parse`]:
+    /// repeatable options are validated but left out of the result. Use
+    /// [`Self::parse_line_typed`] to keep them.
     ///
     /// # Arguments
     ///
@@ -180,6 +223,114 @@ impl<'a> ReplParser<'a> {
     /// let parsed = parser.parse_line("run --verbose --count=10").unwrap();
     /// ```
     pub fn parse_line(&self, line: &str) -> Result<ParsedCommand> {
+        let (command_name, definition, args) = self.resolve_line(line)?;
+        let arguments = CliParser::new(definition).parse(&args)?;
+
+        Ok(ParsedCommand {
+            command_name,
+            arguments,
+        })
+    }
+
+    /// Parse a REPL command line, keeping repeatable options
+    ///
+    /// Same tokenization, name resolution and errors as
+    /// [`Self::parse_line`], but the arguments are parsed with
+    /// [`CliParser::parse_typed`]: every occurrence of a repeatable
+    /// option is kept, in the order typed, and reachable through
+    /// [`ParsedArgs::get_repeated`]. Scalar values are reachable through
+    /// [`ParsedArgs::get_scalar`], as with the CLI.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::parse_line`], plus the errors raised for
+    /// repeatable options (unknown discriminant, unknown or missing
+    /// sub-parameter, duplicate occurrence), identical to the CLI's.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use dynamic_cli::parser::repl_parser::ReplParser;
+    /// use dynamic_cli::registry::CommandRegistry;
+    /// use dynamic_cli::config::schema::{
+    ///     ArgumentDefinition, ArgumentType, CommandDefinition, OptionDefinition,
+    /// };
+    /// use dynamic_cli::executor::{CommandHandler, ParsedArgs};
+    /// use dynamic_cli::context::ExecutionContext;
+    /// use std::collections::HashMap;
+    ///
+    /// struct ConfigHandler;
+    /// impl CommandHandler for ConfigHandler {
+    ///     fn execute(
+    ///         &self,
+    ///         _context: &mut dyn ExecutionContext,
+    ///         _args: &ParsedArgs,
+    ///     ) -> dynamic_cli::error::Result<()> {
+    ///         Ok(())
+    ///     }
+    /// }
+    ///
+    /// let species = ArgumentDefinition {
+    ///     name: "name".to_string(),
+    ///     arg_type: ArgumentType::String,
+    ///     required: true,
+    ///     description: "Species name".to_string(),
+    ///     validation: vec![],
+    ///     secure: false,
+    /// };
+    /// let definition = CommandDefinition {
+    ///     name: "config".to_string(),
+    ///     aliases: vec![],
+    ///     description: "Configure the model".to_string(),
+    ///     required: false,
+    ///     arguments: vec![],
+    ///     options: vec![OptionDefinition {
+    ///         name: "model".to_string(),
+    ///         short: None,
+    ///         long: Some("model".to_string()),
+    ///         option_type: ArgumentType::String,
+    ///         required: false,
+    ///         default: None,
+    ///         description: "Model component".to_string(),
+    ///         choices: vec!["species".to_string()],
+    ///         repeatable: true,
+    ///         option_parameters: HashMap::from([("species".to_string(), vec![species])]),
+    ///     }],
+    ///     implementation: "config_handler".to_string(),
+    ///     continue_on_failure: false,
+    ///     requires_success: false,
+    /// };
+    ///
+    /// let mut registry = CommandRegistry::new();
+    /// registry.register_sync(definition, Box::new(ConfigHandler)).unwrap();
+    ///
+    /// let parser = ReplParser::new(&registry);
+    /// let parsed = parser
+    ///     .parse_line_typed("config --model species name=A --model species name=B")
+    ///     .unwrap();
+    ///
+    /// let occurrences = parsed.arguments.get_repeated("model").unwrap();
+    /// assert_eq!(occurrences.len(), 2);
+    /// assert_eq!(occurrences[1].params.get("name"), Some(&"B".to_string()));
+    /// ```
+    pub fn parse_line_typed(&self, line: &str) -> Result<ParsedTypedCommand> {
+        let (command_name, definition, args) = self.resolve_line(line)?;
+        let arguments = ParsedArgs::new(CliParser::new(definition).parse_typed(&args)?);
+
+        Ok(ParsedTypedCommand {
+            command_name,
+            arguments,
+        })
+    }
+
+    /// Tokenize a line and resolve its first token as a command
+    ///
+    /// Shared by [`Self::parse_line`] and [`Self::parse_line_typed`],
+    /// which differ only in how the remaining tokens are parsed.
+    ///
+    /// Returns the canonical command name, its definition and the tokens
+    /// that follow the command name.
+    fn resolve_line(&self, line: &str) -> Result<(String, &'a CommandDefinition, Vec<String>)> {
         // Tokenize the line (respecting quotes)
         let tokens = self.tokenize(line)?;
 
@@ -221,15 +372,7 @@ impl<'a> ReplParser<'a> {
             .get_definition(&command_name)
             .expect("Command definition must exist after resolution");
 
-        // Parse arguments using CliParser
-        let remaining_args: Vec<String> = tokens[1..].to_vec();
-        let cli_parser = CliParser::new(definition);
-        let arguments = cli_parser.parse(&remaining_args)?;
-
-        Ok(ParsedCommand {
-            command_name,
-            arguments,
-        })
+        Ok((command_name, definition, tokens[1..].to_vec()))
     }
 
     /// Tokenize a command line into arguments
@@ -727,5 +870,208 @@ mod tests {
 
         let cloned = parsed.clone();
         assert_eq!(parsed, cloned);
+    }
+
+    // ========================================================================
+    // Typed parsing: repeatable options kept — #106
+    // ========================================================================
+
+    /// Registry with a `config` command holding a repeatable `--model`
+    /// option (discriminant `species`, required key `name`, optional
+    /// key `lambda`) and a scalar `--label` option.
+    fn create_repeatable_registry() -> CommandRegistry {
+        let mut registry = CommandRegistry::new();
+
+        let species_params = vec![
+            ArgumentDefinition {
+                name: "name".to_string(),
+                arg_type: ArgumentType::String,
+                required: true,
+                description: "Species name".to_string(),
+                validation: vec![],
+                secure: false,
+            },
+            ArgumentDefinition {
+                name: "lambda".to_string(),
+                arg_type: ArgumentType::Float,
+                required: false,
+                description: "Langmuir coefficient".to_string(),
+                validation: vec![],
+                secure: false,
+            },
+        ];
+
+        let config_def = CommandDefinition {
+            name: "config".to_string(),
+            aliases: vec!["cfg".to_string()],
+            description: "Configure the model".to_string(),
+            required: false,
+            arguments: vec![],
+            options: vec![
+                OptionDefinition {
+                    name: "model".to_string(),
+                    short: None,
+                    long: Some("model".to_string()),
+                    option_type: ArgumentType::String,
+                    required: false,
+                    default: None,
+                    description: "Model component".to_string(),
+                    choices: vec!["species".to_string()],
+                    repeatable: true,
+                    option_parameters: HashMap::from([("species".to_string(), species_params)]),
+                },
+                OptionDefinition {
+                    name: "label".to_string(),
+                    short: None,
+                    long: Some("label".to_string()),
+                    option_type: ArgumentType::String,
+                    required: false,
+                    default: None,
+                    description: "Run label".to_string(),
+                    choices: vec![],
+                    repeatable: false,
+                    option_parameters: HashMap::new(),
+                },
+            ],
+            implementation: "config_handler".to_string(),
+            continue_on_failure: false,
+            requires_success: false,
+        };
+
+        registry
+            .register_sync(config_def, Box::new(TestHandler))
+            .unwrap();
+        registry
+    }
+
+    #[test]
+    fn test_parse_line_typed_keeps_repeatable_occurrences_in_order() {
+        let registry = create_repeatable_registry();
+        let parser = ReplParser::new(&registry);
+
+        let parsed = parser
+            .parse_line_typed(
+                "config --model species name=Ascorbic lambda=1.5 --model species name=Citric",
+            )
+            .unwrap();
+
+        assert_eq!(parsed.command_name, "config");
+        let occurrences = parsed.arguments.get_repeated("model").unwrap();
+        assert_eq!(occurrences.len(), 2);
+        assert_eq!(occurrences[0].discriminant, "species");
+        assert_eq!(
+            occurrences[0].params.get("name"),
+            Some(&"Ascorbic".to_string())
+        );
+        assert_eq!(
+            occurrences[0].params.get("lambda"),
+            Some(&"1.5".to_string())
+        );
+        assert_eq!(
+            occurrences[1].params.get("name"),
+            Some(&"Citric".to_string())
+        );
+    }
+
+    #[test]
+    fn test_parse_line_typed_keeps_scalars_next_to_occurrences() {
+        let registry = create_repeatable_registry();
+        let parser = ReplParser::new(&registry);
+
+        let parsed = parser
+            .parse_line_typed("cfg --label run1 --model species name=A")
+            .unwrap();
+
+        assert_eq!(parsed.command_name, "config");
+        assert_eq!(parsed.arguments.get_scalar("label"), Some("run1"));
+        assert_eq!(parsed.arguments.get_repeated("model").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_parse_line_typed_scalar_only_line_matches_parse_line() {
+        let registry = create_test_registry();
+        let parser = ReplParser::new(&registry);
+        let line = "proc input.txt -v";
+
+        let scalar = parser.parse_line(line).unwrap();
+        let typed = parser.parse_line_typed(line).unwrap();
+
+        assert_eq!(typed.command_name, scalar.command_name);
+        assert_eq!(typed.arguments.to_scalar_map(), scalar.arguments);
+    }
+
+    #[test]
+    fn test_parse_line_still_drops_repeatable_occurrences() {
+        // parse_line() keeps its string-only contract: the occurrence is
+        // validated, then left out of the result.
+        let registry = create_repeatable_registry();
+        let parser = ReplParser::new(&registry);
+
+        let parsed = parser
+            .parse_line("config --model species name=Ascorbic")
+            .unwrap();
+
+        assert_eq!(parsed.command_name, "config");
+        assert!(parsed.arguments.is_empty());
+    }
+
+    #[test]
+    fn test_parse_line_typed_unknown_discriminant_error() {
+        let registry = create_repeatable_registry();
+        let parser = ReplParser::new(&registry);
+
+        match parser.parse_line_typed("config --model reaction name=A") {
+            Err(crate::error::DynamicCliError::Parse(ParseError::UnknownDiscriminant {
+                option,
+                value,
+                ..
+            })) => {
+                assert_eq!(option, "model");
+                assert_eq!(value, "reaction");
+            }
+            other => panic!("Expected UnknownDiscriminant, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_parse_line_typed_unknown_key_error() {
+        let registry = create_repeatable_registry();
+        let parser = ReplParser::new(&registry);
+
+        match parser.parse_line_typed("config --model species name=A colour=red") {
+            Err(crate::error::DynamicCliError::Parse(ParseError::UnknownOptionParameter {
+                key,
+                ..
+            })) => assert_eq!(key, "colour"),
+            other => panic!("Expected UnknownOptionParameter, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_parse_line_typed_unknown_command_and_empty_line() {
+        let registry = create_repeatable_registry();
+        let parser = ReplParser::new(&registry);
+
+        assert!(matches!(
+            parser.parse_line_typed("confg"),
+            Err(crate::error::DynamicCliError::Parse(
+                ParseError::UnknownCommand { .. }
+            ))
+        ));
+        assert!(matches!(
+            parser.parse_line_typed("   "),
+            Err(crate::error::DynamicCliError::Parse(
+                ParseError::InvalidSyntax { .. }
+            ))
+        ));
+    }
+
+    #[test]
+    fn test_parsed_typed_command_clone_and_eq() {
+        let typed = ParsedTypedCommand {
+            command_name: "test".to_string(),
+            arguments: ParsedArgs::default(),
+        };
+        assert_eq!(typed.clone(), typed);
     }
 }
