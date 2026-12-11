@@ -12,7 +12,7 @@
         reason: <a class="struct" href="https://doc.rust-lang.org/1.97.0/alloc/string/struct.String.html" title="struct alloc::string::String">String</a>,
         suggestion: <a class="enum" href="https://doc.rust-lang.org/1.97.0/core/option/enum.Option.html" title="enum core::option::Option">Option</a>&lt;<a class="struct" href="https://doc.rust-lang.org/1.97.0/alloc/string/struct.String.html" title="struct alloc::string::String">String</a>&gt;,
     },
-    CommandFailed(<a class="struct" href="https://docs.rs/anyhow/1.0.104/anyhow/struct.Error.html" title="struct anyhow::Error">Error</a>),
+    CommandFailed(<a class="struct" href="https://docs.rs/anyhow/1.0.105/anyhow/struct.Error.html" title="struct anyhow::Error">Error</a>),
     Interrupted,
 }</code></pre><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Errors during command execution</p>
 <p>These errors occur during user code execution.</p>
@@ -56,7 +56,7 @@ registered handler.</p>
 };
 <span class="kw">let </span>msg = <span class="macro">format!</span>(<span class="string">"{}"</span>, error);
 <span class="macro">assert!</span>(msg.contains(<span class="string">"connection pool"</span>));</code></pre></div></div><div class="sub-variant" id="variant.InvalidContextState.fields"><h4>Fields</h4><div class="sub-variant-field"><span id="variant.InvalidContextState.field.reason" class="section-header"><a href="#variant.InvalidContextState.field.reason" class="anchor field">§</a><code>reason: <a class="struct" href="https://doc.rust-lang.org/1.97.0/alloc/string/struct.String.html" title="struct alloc::string::String">String</a></code></span></div><div class="sub-variant-field"><span id="variant.InvalidContextState.field.suggestion" class="section-header"><a href="#variant.InvalidContextState.field.suggestion" class="anchor field">§</a><code>suggestion: <a class="enum" href="https://doc.rust-lang.org/1.97.0/core/option/enum.Option.html" title="enum core::option::Option">Option</a>&lt;<a class="struct" href="https://doc.rust-lang.org/1.97.0/alloc/string/struct.String.html" title="struct alloc::string::String">String</a>&gt;</code></span><div class="docblock"><p>Actionable hint surfaced to the user (not part of the Display string)</p>
-</div></div></div><section id="variant.CommandFailed" class="variant"><a href="#variant.CommandFailed" class="anchor">§</a><h3 class="code-header">CommandFailed(<a class="struct" href="https://docs.rs/anyhow/1.0.104/anyhow/struct.Error.html" title="struct anyhow::Error">Error</a>)</h3></section><div class="docblock"><p>Error in command implementation</p>
+</div></div></div><section id="variant.CommandFailed" class="variant"><a href="#variant.CommandFailed" class="anchor">§</a><h3 class="code-header">CommandFailed(<a class="struct" href="https://docs.rs/anyhow/1.0.105/anyhow/struct.Error.html" title="struct anyhow::Error">Error</a>)</h3></section><div class="docblock"><p>Error in command implementation</p>
 <p>Wraps errors from user code.</p>
 </div><section id="variant.Interrupted" class="variant"><a href="#variant.Interrupted" class="anchor">§</a><h3 class="code-header">Interrupted</h3></section><div class="docblock"><p>Command interrupted by user</p>
 <p>User pressed Ctrl+C during execution.</p>
