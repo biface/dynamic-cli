@@ -239,14 +239,10 @@ impl ParsedArgs {
     /// Every entry becomes a [`ParsedValue::Scalar`]; there is no way to
     /// represent [`ParsedValue::Repeated`] through this constructor.
     ///
-    /// Used by the REPL dispatch path (`interface/repl.rs`), which relies
-    /// on [`crate::parser::repl_parser::ReplParser::parse_line`], which
-    /// only produces scalar values: repeatable options have no use case at
-    /// the interactive prompt so far, so that path was left scalar-only
-    /// when they were introduced. Scripts run with
-    /// [`CliInterface::run_script`](crate::interface::CliInterface::run_script)
-    /// go through the CLI dispatch path and keep repeatable options; the
-    /// REPL `:load` directive replays its lines through this scalar path.
+    /// No dispatch path of the framework builds its arguments this way:
+    /// the CLI, scripts and the REPL all parse with repeatable options
+    /// kept. This constructor is for calling a handler directly with
+    /// known string values, typically in tests.
     pub fn from_scalars(values: HashMap<String, String>) -> Self {
         Self(
             values

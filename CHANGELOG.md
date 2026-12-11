@@ -16,6 +16,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with repeatable options kept; `arguments` is a `ParsedArgs`, ready to
   hand to a handler. `parse_line()` and `ParsedCommand` are unchanged.
 
+### Fixed
+
+- **The REPL no longer drops repeatable options**
+  ([#106](https://github.com/biface/dcli/issues/106)): a line such as
+  `config --model species name=A` typed at the prompt or replayed by
+  `:load` used to run without error while the handler received no
+  occurrence. The REPL now parses lines like the CLI does, and errors on
+  discriminants and sub-parameters are the same in both modes.
+- **History filtering covers `secure: true` sub-parameters**
+  ([#106](https://github.com/biface/dcli/issues/106)): a REPL line that
+  gives a value to a secure sub-parameter of a repeatable option is no
+  longer written to the history.
+
 ### Maintenance
 
 - **Control chain in RustRover** (#102): `.run/` holds shared run
