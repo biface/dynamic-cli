@@ -175,10 +175,11 @@ impl<'a> CliParser<'a> {
     /// (i.e. any `repeatable: true` option) is silently dropped from the
     /// result — no command definition written before repeatable options
     /// existed (v0.6.0) can have one, so
-    /// existing callers see no behaviour change. The REPL parses its
-    /// lines through this method
-    /// ([`ReplParser::parse_line`](crate::parser::ReplParser::parse_line));
-    /// the CLI interface uses [`Self::parse_typed_segment`] instead.
+    /// existing callers see no behaviour change. The framework's own
+    /// dispatch paths keep repeatable options: the CLI interface uses
+    /// [`Self::parse_typed_segment`], the REPL uses [`Self::parse_typed`]
+    /// through
+    /// [`ReplParser::parse_line_typed`](crate::parser::ReplParser::parse_line_typed).
     ///
     /// # Arguments
     ///
