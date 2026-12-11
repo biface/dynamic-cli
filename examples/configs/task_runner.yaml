@@ -26,6 +26,29 @@ commands:
         default: "medium"
         description: "Task priority"
         choices: [low, medium, high]
+      - name: notify
+        long: notify
+        option_type: string
+        required: false
+        repeatable: true
+        description: "Notify someone when the task is completed"
+        choices: [email, webhook]
+        option_parameters:
+          email:
+            - name: to
+              arg_type: string
+              required: true
+              description: "Recipient address"
+          webhook:
+            - name: url
+              arg_type: string
+              required: true
+              description: "Endpoint URL"
+            - name: token
+              arg_type: string
+              required: false
+              secure: true
+              description: "Bearer token (keeps the line out of the REPL history)"
     implementation: "add_handler"
 
   - name: list

@@ -108,6 +108,10 @@ Complete task management system with priorities.
 - Clear completed tasks
 - Statistics and completion rate
 - Validation (non-empty descriptions, valid priorities)
+- Repeatable option with sub-parameters: `add --notify`, one occurrence
+  per recipient (`email to=...`, `webhook url=... [token=...]`)
+- `secure: true` sub-parameter: a line holding a webhook `token` is kept
+  out of the REPL history
 
 **Usage:**
 ```bash
@@ -151,6 +155,28 @@ High priority:      0
 Total completed:    1
 Completion rate:    50.0%
 ```
+
+**Repeatable option (`--notify`):**
+```
+tasks > add "Ship 0.11" --notify email to=me@example.org --notify webhook url=https://hooks.example.org/x
+✓ Task added with ID 0: Ship 0.11
+  Priority: Medium
+  Notify:   email me@example.org
+  Notify:   webhook https://hooks.example.org/x
+
+tasks > add "Deploy" --notify webhook url=https://hooks.example.org/y token=abc
+✓ Task added with ID 1: Deploy
+  Priority: Medium
+  Notify:   webhook https://hooks.example.org/y (with token)
+
+tasks > add "Bad" --notify sms to=1
+Error: Unknown discriminant 'sms' for option --notify. Valid choices: email, webhook
+  ℹ Run --help add to see valid --notify kinds.
+```
+
+The `Deploy` line holds a `token`, a `secure: true` sub-parameter: it is
+not written to the REPL history. The same occurrences reach the handler
+when the lines are replayed with `:load <file>`.
 
 ---
 
