@@ -123,7 +123,7 @@
 //!
 //! // Parse user input
 //! let line = "process input.txt --verbose";
-//! let parsed = parser.parse_line(line).unwrap();
+//! let parsed = parser.parse_line_typed(line).unwrap();
 //!
 //! println!("Command: {}", parsed.command_name);
 //! println!("Arguments: {:?}", parsed.arguments);
@@ -199,7 +199,7 @@ pub mod type_parser;
 
 // Re-export commonly used types
 pub use cli_parser::CliParser;
-pub use repl_parser::{ParsedCommand, ReplParser};
+pub use repl_parser::{ParsedCommand, ParsedTypedCommand, ReplParser};
 
 /// Parsed command arguments, passed to [`crate::executor::CommandHandler::execute`]
 /// and [`crate::executor::AsyncCommandHandler::execute`]
@@ -212,7 +212,7 @@ pub use repl_parser::{ParsedCommand, ReplParser};
 /// Lives directly in `parser` rather than nested under `cli_parser`: it is
 /// the shared type consumed by every handler regardless of dispatch path
 /// (CLI via [`CliParser::parse_typed_segment`], or REPL via
-/// [`ParsedArgs::from_scalars`]) — not a CLI-specific detail.
+/// [`ReplParser::parse_line_typed`]) — not a CLI-specific detail.
 ///
 /// # Example
 ///

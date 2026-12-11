@@ -131,7 +131,7 @@ pub use config::{effective_directives, DirectiveDefinition, ReplDirective};
 pub use registry::CommandRegistry;
 
 // Parser types
-pub use parser::{CliParser, ParsedArgs, ParsedCommand, ReplParser};
+pub use parser::{CliParser, ParsedArgs, ParsedCommand, ParsedTypedCommand, ReplParser};
 
 // Validator functions
 pub use validator::{validate_file_exists, validate_file_extension, validate_range};
@@ -181,7 +181,7 @@ pub use utils::{
 /// // - CommandHandler, AsyncCommandHandler
 /// // - DynamicCliError, Result
 /// // - CommandRegistry
-/// // - ParsedCommand, CliParser, ReplParser
+/// // - ParsedCommand, ParsedTypedCommand, CliParser, ReplParser
 /// // - validate_file_exists, validate_file_extension, validate_range
 /// // - Common config types (ArgumentType, CommandsConfig)
 /// // - CliBuilder, CliApp
@@ -204,7 +204,7 @@ pub mod prelude {
     pub use crate::registry::CommandRegistry;
 
     // Parsing
-    pub use crate::parser::{CliParser, ParsedArgs, ParsedCommand, ReplParser};
+    pub use crate::parser::{CliParser, ParsedArgs, ParsedCommand, ParsedTypedCommand, ReplParser};
 
     // Validation
     pub use crate::validator::{validate_file_exists, validate_file_extension, validate_range};

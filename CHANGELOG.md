@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`ReplParser::parse_line_typed()`** and **`ParsedTypedCommand`**
+  ([#106](https://github.com/biface/dcli/issues/106)): parse a REPL line
+  with repeatable options kept; `arguments` is a `ParsedArgs`, ready to
+  hand to a handler. `parse_line()` and `ParsedCommand` are unchanged.
+
 ### Maintenance
 
 - **Control chain in RustRover** (#102): `.run/` holds shared run
