@@ -195,6 +195,9 @@ impl DefaultHelpFormatter {
     }
 
     /// Pad `s` to at least `width` characters with trailing spaces.
+    ///
+    /// `width` must be measured with [`display_width`], which counts
+    /// characters the same way.
     fn pad(s: &str, width: usize) -> String {
         format!("{:<width$}", s, width = width)
     }
@@ -220,7 +223,7 @@ impl DefaultHelpFormatter {
         let col_width = cmd
             .arguments
             .iter()
-            .map(|a| a.name.len())
+            .map(|a| display_width(&a.name))
             .max()
             .unwrap_or(0)
             + 4; // minimum padding
@@ -314,7 +317,7 @@ impl DefaultHelpFormatter {
         }
 
         let flags: Vec<String> = options.iter().map(Self::option_flags).collect();
-        let col_width = flags.iter().map(|f| f.len()).max().unwrap_or(0) + 4;
+        let col_width = flags.iter().map(|f| display_width(f)).max().unwrap_or(0) + 4;
 
         let mut out = format!("\n{}\n", title.bold());
         for (opt, flag) in options.iter().zip(flags.iter()) {
@@ -434,7 +437,7 @@ impl HelpFormatter for DefaultHelpFormatter {
             let col_width = config
                 .commands
                 .iter()
-                .map(|c| c.name.len())
+                .map(|c| display_width(&c.name))
                 .max()
                 .unwrap_or(0)
                 + 4;
@@ -558,6 +561,20 @@ impl HelpFormatter for DefaultHelpFormatter {
 }
 
 // ============================================================================
+// Column widths
+// ============================================================================
+
+/// Width of `s` in characters, the unit [`DefaultHelpFormatter::pad`]
+/// pads to.
+///
+/// Every column width goes through this function: counting bytes
+/// (`str::len`) would shift the column after a non-ASCII name, such as a
+/// translated command, option or directive.
+fn display_width(s: &str) -> usize {
+    s.chars().count()
+}
+
+// ============================================================================
 // Directive list
 // ============================================================================
 
@@ -589,11 +606,9 @@ fn directive_section(directives: &[DirectiveDefinition], styled: bool) -> String
         })
         .collect();
 
-    // Width in characters, as used by the padding: translated names may
-    // be non-ASCII.
     let col_width = rows
         .iter()
-        .map(|(usage, _)| usage.chars().count())
+        .map(|(usage, _)| display_width(usage))
         .max()
         .unwrap_or(0)
         + 4;
@@ -1351,6 +1366,99 @@ mod tests {
             assert!(!out.contains("GLOBAL OPTIONS:"), "{out}");
             assert!(!out.contains("[global options]"), "{out}");
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Column alignment with non-ASCII names
+    // -----------------------------------------------------------------------
+
+    /// Assert that, under `section`, the line of `longest` (the widest
+    /// entry of its column) has exactly the minimum gap after it: the 4
+    /// characters of padding plus the 2-space separator.
+    ///
+    /// Padding always brings every line of a section to the same width
+    /// in characters, so a width measured in bytes does not misalign the
+    /// column: it widens the gap after a non-ASCII entry.
+    fn assert_minimum_gap(out: &str, section: &str, longest: &str) {
+        let line = section_line(out, section, longest);
+        let gap = format!("    {longest}      ");
+        assert!(
+            line.starts_with(&gap) && !line[gap.len()..].starts_with(' '),
+            "{section}: expected 6 spaces after '{longest}': {line:?}"
+        );
+    }
+
+    #[test]
+    fn test_display_width_counts_characters() {
+        assert_eq!(display_width("chargé"), 6);
+        assert_eq!("chargé".len(), 7);
+        assert_eq!(display_width(""), 0);
+    }
+
+    #[test]
+    fn test_commands_gap_with_non_ascii_name() {
+        no_color();
+        let mut config = make_config();
+        config.commands[1].name = "procédure".to_string();
+        let out = make_formatter().format_app(&config);
+
+        assert_minimum_gap(&out, "COMMANDS:", "procédure");
+    }
+
+    #[test]
+    fn test_arguments_gap_with_non_ascii_name() {
+        no_color();
+        let mut config = make_config();
+        let mut second = config.commands[0].arguments[0].clone();
+        second.name = "élève".to_string();
+        config.commands[0].arguments.push(second);
+        let out = make_formatter().format_command(&config, "hello");
+
+        assert_minimum_gap(&out, "ARGUMENTS:", "élève");
+    }
+
+    #[test]
+    fn test_options_gap_with_non_ascii_flags() {
+        no_color();
+        let mut config = make_config();
+        config.commands[0]
+            .options
+            .push(option("durée", Some("durée"), Some("d")));
+        let out = make_formatter().format_command(&config, "hello");
+
+        assert_minimum_gap(&out, "OPTIONS:", "--durée, -d");
+    }
+
+    #[test]
+    fn test_global_options_gap_with_non_ascii_flags() {
+        no_color();
+        let mut config = config_with_globals();
+        config
+            .global_options
+            .push(option("modèle", Some("modèle-détaillé"), None));
+
+        let app = make_formatter().format_app(&config);
+        assert_minimum_gap(&app, "GLOBAL OPTIONS:", "--modèle-détaillé");
+        let cmd = make_formatter().format_command(&config, "hello");
+        assert_minimum_gap(&cmd, "GLOBAL OPTIONS:", "--modèle-détaillé");
+    }
+
+    #[test]
+    fn test_directives_gap_with_non_ascii_name() {
+        no_color();
+        let table = effective_directives(&[directive(
+            ReplDirective::Load,
+            "chargé-le-fichié",
+            &[],
+            "Charger",
+        )]);
+        let load = table
+            .iter()
+            .find(|def| def.name == "chargé-le-fichié")
+            .expect("load directive");
+        let out = make_formatter().format_directives(&table);
+
+        assert_minimum_gap(&out, "DIRECTIVES:", &load.usage_line());
     }
 
     // -----------------------------------------------------------------------
