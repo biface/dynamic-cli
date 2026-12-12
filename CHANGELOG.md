@@ -36,6 +36,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   session, `:load` included. A line cannot give them again; a global
   option not set at launch may be given on a line, for that line only.
 
+### Changed
+
+- **`DefaultHelpFormatter` command and application help**
+  ([#109](https://github.com/biface/dcli/issues/109)): help now prints
+  what the configuration declares. Options show `required` when
+  mandatory and their `choices` inline (`--priority, -p (string)
+  {low|medium|high}`); a repeatable option shows `(repeatable)` and its
+  discriminants, not their keys. Arguments end with a summary of their
+  validation rules (`[>= 0]`, `[0..=100]`, `[ext: yaml|yml]`,
+  `[must exist]`). Global options get a `GLOBAL OPTIONS` section in the
+  application help and in each command's help, and the `USAGE` lines
+  end with `[global options]` when there are any. Option flags are
+  listed long form first (`--loud, -l`, previously `-l, --loud`).
+  `HelpFormatter` is unchanged; only the default rendering differs.
+
 ### Fixed
 
 - **The REPL no longer drops repeatable options**
