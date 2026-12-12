@@ -216,7 +216,10 @@ fn format_parse_error(output: &mut String, error: &ParseError) {
         | ParseError::UnknownOptionParameter { suggestion, .. }
         | ParseError::MissingRequiredOptionParameter { suggestion, .. }
         | ParseError::UnknownDiscriminant { suggestion, .. }
-        | ParseError::DuplicateOptionOccurrence { suggestion, .. } => {
+        | ParseError::DuplicateOptionOccurrence { suggestion, .. }
+        | ParseError::DuplicateGlobalOption { suggestion, .. }
+        | ParseError::GlobalOptionSetAtLaunch { suggestion, .. }
+        | ParseError::MissingGlobalOption { suggestion, .. } => {
             append_suggestion(output, suggestion.as_deref());
         }
 
@@ -642,6 +645,40 @@ mod tests {
         assert!(formatted.contains("results.csv"));
         assert!(formatted.contains("csv"));
         assert!(formatted.contains("Remove one of the two identical"));
+    }
+
+    #[test]
+    fn test_format_parse_global_option_errors_with_suggestion() {
+        let errors: Vec<(ParseError, &str)> = vec![
+            (
+                ParseError::DuplicateGlobalOption {
+                    option: "--verbose".to_string(),
+                    suggestion: Some("Give --verbose once.".to_string()),
+                },
+                "more than once",
+            ),
+            (
+                ParseError::GlobalOptionSetAtLaunch {
+                    option: "--verbose".to_string(),
+                    suggestion: Some("Give --verbose once.".to_string()),
+                },
+                "set at launch",
+            ),
+            (
+                ParseError::MissingGlobalOption {
+                    option: "--verbose".to_string(),
+                    suggestion: Some("Give --verbose once.".to_string()),
+                },
+                "Missing required global option",
+            ),
+        ];
+
+        for (error, message) in errors {
+            let formatted = format_error(&error.into());
+            assert!(formatted.contains("--verbose"), "{}", formatted);
+            assert!(formatted.contains(message), "{}", formatted);
+            assert!(formatted.contains("Give --verbose once."), "{}", formatted);
+        }
     }
 
     #[test]

@@ -43,8 +43,11 @@
 //! ```
 
 #[allow(unused_imports)]
-use crate::config::schema::{ArgumentDefinition, CommandDefinition, OptionDefinition};
+use crate::config::schema::{
+    ArgumentDefinition, ArgumentType, CommandDefinition, OptionDefinition,
+};
 use crate::error::{ParseError, Result};
+use crate::parser::globals::{is_short_flag, GlobalValues};
 use crate::parser::type_parser;
 use std::collections::HashMap;
 
@@ -196,6 +199,8 @@ impl<'a> CliParser<'a> {
     /// - [`ParseError::MissingOption`] if required options are missing
     /// - [`ParseError::UnknownOption`] if an unrecognized option is provided
     /// - [`ParseError::TypeParseError`] if a value cannot be converted to its expected type
+    /// - [`ParseError::InvalidChoice`] if an option declares `choices` and
+    ///   its value is not one of them
     /// - [`ParseError::TooManyArguments`] if more positional arguments than expected
     ///
     /// # Example
@@ -266,48 +271,8 @@ impl<'a> CliParser<'a> {
     /// - [`ParseError::DuplicateOptionOccurrence`] if the same
     ///   discriminant is supplied twice with identical `key=value` pairs
     pub fn parse_typed(&self, args: &[String]) -> Result<HashMap<String, ParsedValue>> {
-        let mut result = HashMap::new();
-        let mut positional_index = 0;
-        let mut i = 0;
-
-        // Parse arguments
-        while i < args.len() {
-            let arg = &args[i];
-
-            if arg.starts_with("--") {
-                // Long option
-                self.parse_long_option(arg, args, &mut i, &mut result)?;
-            } else if arg.starts_with('-') && arg.len() > 1 {
-                // Short option (ensure it's not just a negative number)
-                if arg
-                    .chars()
-                    .nth(1)
-                    .map(|c| c.is_ascii_digit())
-                    .unwrap_or(false)
-                {
-                    // This is a negative number, treat as positional
-                    self.parse_positional_argument(arg, positional_index, &mut result)?;
-                    positional_index += 1;
-                } else {
-                    self.parse_short_option(arg, args, &mut i, &mut result)?;
-                }
-            } else {
-                // Positional argument
-                self.parse_positional_argument(arg, positional_index, &mut result)?;
-                positional_index += 1;
-            }
-
-            i += 1;
-        }
-
-        // Apply defaults for missing optional options
-        self.apply_defaults(&mut result)?;
-
-        // Validate all required arguments are present
-        self.validate_required_arguments(&result)?;
-        self.validate_required_options(&result)?;
-
-        Ok(result)
+        let mut globals = GlobalValues::new(&[]);
+        self.parse_typed_with_globals(args, &mut globals)
     }
 
     /// Parse command-line arguments, stopping cleanly at a segment boundary
@@ -393,6 +358,46 @@ impl<'a> CliParser<'a> {
         &self,
         args: &[String],
     ) -> Result<(HashMap<String, ParsedValue>, usize)> {
+        let mut globals = GlobalValues::new(&[]);
+        self.parse_typed_segment_with_globals(args, &mut globals)
+    }
+
+    /// [`Self::parse_typed`], recognising the global options of `globals`
+    ///
+    /// A flag is looked up among the command's options first, then among
+    /// the global options; the value of a global option is recorded in
+    /// `globals` instead of the returned map. The caller closes the line
+    /// with `GlobalValues::finish()`.
+    pub(crate) fn parse_typed_with_globals(
+        &self,
+        args: &[String],
+        globals: &mut GlobalValues<'_>,
+    ) -> Result<HashMap<String, ParsedValue>> {
+        self.parse_tokens(args, Overflow::Error, globals)
+            .map(|(parsed, _)| parsed)
+    }
+
+    /// [`Self::parse_typed_segment`], recognising the global options of
+    /// `globals` (see [`Self::parse_typed_with_globals`])
+    pub(crate) fn parse_typed_segment_with_globals(
+        &self,
+        args: &[String],
+        globals: &mut GlobalValues<'_>,
+    ) -> Result<(HashMap<String, ParsedValue>, usize)> {
+        self.parse_tokens(args, Overflow::Stop, globals)
+    }
+
+    /// Token loop shared by every parsing entry point
+    ///
+    /// `overflow` decides what a bare token does once every positional
+    /// argument is filled: raise `too_many_arguments` (single command) or
+    /// end the segment without consuming it (chain, #52).
+    fn parse_tokens(
+        &self,
+        args: &[String],
+        overflow: Overflow,
+        globals: &mut GlobalValues<'_>,
+    ) -> Result<(HashMap<String, ParsedValue>, usize)> {
         let mut result = HashMap::new();
         let mut positional_index = 0;
         let mut i = 0;
@@ -401,32 +406,16 @@ impl<'a> CliParser<'a> {
             let arg = &args[i];
 
             if arg.starts_with("--") {
-                // Long option
-                self.parse_long_option(arg, args, &mut i, &mut result)?;
-            } else if arg.starts_with('-') && arg.len() > 1 {
-                // Short option (ensure it's not just a negative number)
-                if arg
-                    .chars()
-                    .nth(1)
-                    .map(|c| c.is_ascii_digit())
-                    .unwrap_or(false)
-                {
-                    // This is a negative number, treat as positional —
-                    // subject to the same arity-boundary check below.
-                    if positional_index >= self.definition.arguments.len() {
-                        break;
-                    }
-                    self.parse_positional_argument(arg, positional_index, &mut result)?;
-                    positional_index += 1;
-                } else {
-                    self.parse_short_option(arg, args, &mut i, &mut result)?;
-                }
+                self.parse_long_option(arg, args, &mut i, &mut result, globals)?;
+            } else if is_short_flag(arg) {
+                self.parse_short_option(arg, args, &mut i, &mut result, globals)?;
             } else {
-                // Positional argument, or (arity already exhausted) the
-                // segment boundary: stop here, without consuming or
-                // erroring, and let the caller resolve it as the next
-                // chain segment.
-                if positional_index >= self.definition.arguments.len() {
+                // Positional argument (a negative number included), or,
+                // in a chain with arity already exhausted, the segment
+                // boundary: stop there without consuming it, and let the
+                // caller resolve it as the next command.
+                if overflow == Overflow::Stop && positional_index >= self.definition.arguments.len()
+                {
                     break;
                 }
                 self.parse_positional_argument(arg, positional_index, &mut result)?;
@@ -453,70 +442,64 @@ impl<'a> CliParser<'a> {
         args: &[String],
         index: &mut usize,
         result: &mut HashMap<String, ParsedValue>,
+        globals: &mut GlobalValues<'_>,
     ) -> Result<()> {
         let arg_without_dashes = &arg[2..];
+        let (name, inline) = match arg_without_dashes.find('=') {
+            Some(eq_pos) => (
+                &arg_without_dashes[..eq_pos],
+                Some(&arg_without_dashes[eq_pos + 1..]),
+            ),
+            None => (arg_without_dashes, None),
+        };
 
-        // Check for --option=value format
-        if let Some(eq_pos) = arg_without_dashes.find('=') {
-            let option_name = &arg_without_dashes[..eq_pos];
-            let value = &arg_without_dashes[eq_pos + 1..];
-
-            let option = self.find_option_by_long(option_name)?;
+        if let Some(option) = self.command_option(|o| o.long.as_deref() == Some(name)) {
             if option.repeatable {
-                // A repeatable option's discriminant/params are never
-                // attached via `=` — only the space-separated form is
-                // supported (see parse_repeatable_occurrence).
-                return Err(ParseError::InvalidSyntax {
-                    details: format!(
-                        "Option --{} is repeatable and does not support --{}=<value>",
-                        option.name, option.name
-                    ),
-                    hint: Some(format!(
-                        "Usage: --{} <{}> [key=value ...]",
-                        option.name,
-                        option.choices.join("|")
-                    )),
-                }
-                .into());
-            }
-            let parsed_value = type_parser::parse_value(value, option.option_type)?;
-            result.insert(option.name.clone(), ParsedValue::Scalar(parsed_value));
-        } else {
-            // --option format (value might be next arg)
-            let option = self.find_option_by_long(arg_without_dashes)?;
-
-            if option.repeatable {
-                self.parse_repeatable_occurrence(option, args, index, result)?;
-            } else if matches!(
-                option.option_type,
-                crate::config::schema::ArgumentType::Bool
-            ) {
-                result.insert(option.name.clone(), ParsedValue::Scalar("true".to_string()));
-            } else {
-                // Non-boolean: expect value in next argument
-                *index += 1;
-                if *index >= args.len() {
+                if inline.is_some() {
+                    // A repeatable option's discriminant/params are never
+                    // attached via `=` — only the space-separated form is
+                    // supported (see parse_repeatable_occurrence).
                     return Err(ParseError::InvalidSyntax {
                         details: format!(
-                            "Option --{} requires a value",
-                            option.long.as_ref().unwrap()
+                            "Option --{} is repeatable and does not support --{}=<value>",
+                            option.name, option.name
                         ),
                         hint: Some(format!(
-                            "Usage: --{}=<value> or --{} <value>",
-                            option.long.as_ref().unwrap(),
-                            option.long.as_ref().unwrap()
+                            "Usage: --{} <{}> [key=value ...]",
+                            option.name,
+                            option.choices.join("|")
                         )),
                     }
                     .into());
                 }
-
-                let value = &args[*index];
-                let parsed_value = type_parser::parse_value(value, option.option_type)?;
-                result.insert(option.name.clone(), ParsedValue::Scalar(parsed_value));
+                return self.parse_repeatable_occurrence(option, args, index, result);
             }
+
+            let value = read_long_value(option, inline, args, index)?;
+            check_choices(option, &value)?;
+            result.insert(option.name.clone(), ParsedValue::Scalar(value));
+            return Ok(());
         }
 
-        Ok(())
+        // DD-034 (#105): not an option of the command, maybe a global one
+        if let Some(option) = globals.find_long(name) {
+            let value = read_long_value(option, inline, args, index)?;
+            return globals.record(option, value);
+        }
+
+        let available: Vec<String> = self
+            .definition
+            .options
+            .iter()
+            .filter_map(|o| o.long.clone())
+            .chain(globals.longs())
+            .collect();
+        Err(ParseError::unknown_option_with_suggestions(
+            &format!("--{}", name),
+            &self.definition.name,
+            &available,
+        )
+        .into())
     }
 
     /// Parse a short option (-o or -o value)
@@ -526,58 +509,54 @@ impl<'a> CliParser<'a> {
         args: &[String],
         index: &mut usize,
         result: &mut HashMap<String, ParsedValue>,
+        globals: &mut GlobalValues<'_>,
     ) -> Result<()> {
         let short_flag = &arg[1..2];
-        let option = self.find_option_by_short(short_flag)?;
 
-        if option.repeatable {
-            if arg.len() > 2 {
-                return Err(ParseError::InvalidSyntax {
-                    details: format!(
-                        "Option -{} is repeatable and does not support an attached value",
-                        short_flag
-                    ),
-                    hint: Some(format!(
-                        "Usage: -{} <{}> [key=value ...]",
-                        short_flag,
-                        option.choices.join("|")
-                    )),
-                }
-                .into());
-            }
-            self.parse_repeatable_occurrence(option, args, index, result)?;
-        } else if matches!(
-            option.option_type,
-            crate::config::schema::ArgumentType::Bool
-        ) {
-            result.insert(option.name.clone(), ParsedValue::Scalar("true".to_string()));
-        } else {
-            // Check if value is attached (e.g., -ovalue)
-            if arg.len() > 2 {
-                let value = &arg[2..];
-                let parsed_value = type_parser::parse_value(value, option.option_type)?;
-                result.insert(option.name.clone(), ParsedValue::Scalar(parsed_value));
-            } else {
-                // Value is next argument
-                *index += 1;
-                if *index >= args.len() {
+        if let Some(option) = self.command_option(|o| o.short.as_deref() == Some(short_flag)) {
+            if option.repeatable {
+                if arg.len() > 2 {
                     return Err(ParseError::InvalidSyntax {
-                        details: format!("Option -{} requires a value", short_flag),
+                        details: format!(
+                            "Option -{} is repeatable and does not support an attached value",
+                            short_flag
+                        ),
                         hint: Some(format!(
-                            "Usage: -{}<value> or -{} <value>",
-                            short_flag, short_flag
+                            "Usage: -{} <{}> [key=value ...]",
+                            short_flag,
+                            option.choices.join("|")
                         )),
                     }
                     .into());
                 }
-
-                let value = &args[*index];
-                let parsed_value = type_parser::parse_value(value, option.option_type)?;
-                result.insert(option.name.clone(), ParsedValue::Scalar(parsed_value));
+                return self.parse_repeatable_occurrence(option, args, index, result);
             }
+
+            let value = read_short_value(option, short_flag, arg, args, index)?;
+            check_choices(option, &value)?;
+            result.insert(option.name.clone(), ParsedValue::Scalar(value));
+            return Ok(());
         }
 
-        Ok(())
+        // DD-034 (#105): not an option of the command, maybe a global one
+        if let Some(option) = globals.find_short(short_flag) {
+            let value = read_short_value(option, short_flag, arg, args, index)?;
+            return globals.record(option, value);
+        }
+
+        let available: Vec<String> = self
+            .definition
+            .options
+            .iter()
+            .filter_map(|o| o.short.clone())
+            .chain(globals.shorts())
+            .collect();
+        Err(ParseError::unknown_option_with_suggestions(
+            &format!("-{}", short_flag),
+            &self.definition.name,
+            &available,
+        )
+        .into())
     }
 
     /// Parse a positional argument
@@ -793,49 +772,109 @@ impl<'a> CliParser<'a> {
         Ok(())
     }
 
-    /// Find an option by its long form
-    fn find_option_by_long(&self, long: &str) -> Result<&OptionDefinition> {
-        self.definition
-            .options
-            .iter()
-            .find(|opt| opt.long.as_deref() == Some(long))
-            .ok_or_else(|| {
-                let available: Vec<String> = self
-                    .definition
-                    .options
-                    .iter()
-                    .filter_map(|o| o.long.clone())
-                    .collect();
-                ParseError::unknown_option_with_suggestions(
-                    &format!("--{}", long),
-                    &self.definition.name,
-                    &available,
-                )
-                .into()
-            })
+    /// Option of the command matching `predicate`
+    fn command_option(
+        &self,
+        predicate: impl Fn(&OptionDefinition) -> bool,
+    ) -> Option<&'a OptionDefinition> {
+        self.definition.options.iter().find(|o| predicate(o))
+    }
+}
+
+/// What a bare token does once every positional argument is filled
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Overflow {
+    /// Raise `too_many_arguments` (a single command)
+    Error,
+    /// End the segment without consuming the token (a chain, #52)
+    Stop,
+}
+
+/// Read the value of a scalar option given by its long flag
+///
+/// `inline` is the value attached with `=` (`--option=value`), if any.
+/// Without it, a boolean option is `true` and any other option takes
+/// the next token as its value; `index` then moves onto that token.
+/// Shared by command and global options, so both accept the same forms.
+pub(crate) fn read_long_value(
+    option: &OptionDefinition,
+    inline: Option<&str>,
+    args: &[String],
+    index: &mut usize,
+) -> Result<String> {
+    if let Some(value) = inline {
+        return type_parser::parse_value(value, option.option_type);
     }
 
-    /// Find an option by its short form
-    fn find_option_by_short(&self, short: &str) -> Result<&OptionDefinition> {
-        self.definition
-            .options
-            .iter()
-            .find(|opt| opt.short.as_deref() == Some(short))
-            .ok_or_else(|| {
-                let available: Vec<String> = self
-                    .definition
-                    .options
-                    .iter()
-                    .filter_map(|o| o.short.clone())
-                    .collect();
-                ParseError::unknown_option_with_suggestions(
-                    &format!("-{}", short),
-                    &self.definition.name,
-                    &available,
-                )
-                .into()
-            })
+    if option.option_type == ArgumentType::Bool {
+        return Ok("true".to_string());
     }
+
+    let long = option.long.as_deref().unwrap_or(&option.name);
+    *index += 1;
+    if *index >= args.len() {
+        return Err(ParseError::InvalidSyntax {
+            details: format!("Option --{} requires a value", long),
+            hint: Some(format!("Usage: --{}=<value> or --{} <value>", long, long)),
+        }
+        .into());
+    }
+
+    type_parser::parse_value(&args[*index], option.option_type)
+}
+
+/// Read the value of a scalar option given by its short flag
+///
+/// `arg` is the whole flag token. A boolean option is `true`; any other
+/// option takes the value attached to the flag (`-ovalue`) or, failing
+/// that, the next token, and `index` then moves onto it. Shared by
+/// command and global options, so both accept the same forms.
+pub(crate) fn read_short_value(
+    option: &OptionDefinition,
+    short_flag: &str,
+    arg: &str,
+    args: &[String],
+    index: &mut usize,
+) -> Result<String> {
+    if option.option_type == ArgumentType::Bool {
+        return Ok("true".to_string());
+    }
+
+    if arg.len() > 2 {
+        return type_parser::parse_value(&arg[2..], option.option_type);
+    }
+
+    *index += 1;
+    if *index >= args.len() {
+        return Err(ParseError::InvalidSyntax {
+            details: format!("Option -{} requires a value", short_flag),
+            hint: Some(format!(
+                "Usage: -{}<value> or -{} <value>",
+                short_flag, short_flag
+            )),
+        }
+        .into());
+    }
+
+    type_parser::parse_value(&args[*index], option.option_type)
+}
+
+/// Check a scalar option value against the option's `choices`
+///
+/// An option without `choices` accepts any value of its type. Applies to
+/// command and global options alike; a repeatable option checks its
+/// discriminant against `choices` in `parse_repeatable_occurrence()`.
+pub(crate) fn check_choices(option: &OptionDefinition, value: &str) -> Result<()> {
+    if option.choices.is_empty() || option.choices.iter().any(|c| c == value) {
+        return Ok(());
+    }
+
+    Err(ParseError::InvalidChoice {
+        arg_name: option.name.clone(),
+        value: value.to_string(),
+        choices: option.choices.clone(),
+    }
+    .into())
 }
 
 #[cfg(test)]
@@ -1176,6 +1215,81 @@ mod tests {
     /// Helper: a command with a repeatable `--output` option, mirroring
     /// the chrom-rs motivating example (csv with an optional resolution,
     /// plot with just a file).
+    /// `export` with `--format`/`-f` restricted to `json` or `csv`
+    fn create_choices_test_definition() -> CommandDefinition {
+        CommandDefinition {
+            name: "export".to_string(),
+            aliases: vec![],
+            description: "Export".to_string(),
+            required: false,
+            arguments: vec![],
+            options: vec![OptionDefinition {
+                name: "format".to_string(),
+                short: Some("f".to_string()),
+                long: Some("format".to_string()),
+                option_type: ArgumentType::String,
+                required: false,
+                default: Some("json".to_string()),
+                description: "Output format".to_string(),
+                choices: vec!["json".to_string(), "csv".to_string()],
+                repeatable: false,
+                option_parameters: HashMap::new(),
+            }],
+            implementation: "export_handler".to_string(),
+            continue_on_failure: false,
+            requires_success: false,
+        }
+    }
+
+    #[test]
+    fn test_parse_option_value_in_choices_is_accepted_in_every_form() {
+        let definition = create_choices_test_definition();
+        let parser = CliParser::new(&definition);
+        for line in [
+            vec!["--format", "csv"],
+            vec!["--format=csv"],
+            vec!["-f", "csv"],
+            vec!["-fcsv"],
+        ] {
+            let args: Vec<String> = line.iter().map(|s| s.to_string()).collect();
+            let parsed = parser.parse(&args).unwrap();
+            assert_eq!(parsed.get("format"), Some(&"csv".to_string()), "{:?}", line);
+        }
+    }
+
+    #[test]
+    fn test_parse_option_value_outside_choices_is_rejected_in_every_form() {
+        let definition = create_choices_test_definition();
+        let parser = CliParser::new(&definition);
+        for line in [
+            vec!["--format", "xml"],
+            vec!["--format=xml"],
+            vec!["-f", "xml"],
+            vec!["-fxml"],
+        ] {
+            let args: Vec<String> = line.iter().map(|s| s.to_string()).collect();
+            match parser.parse_typed(&args) {
+                Err(crate::error::DynamicCliError::Parse(ParseError::InvalidChoice {
+                    arg_name,
+                    value,
+                    choices,
+                })) => {
+                    assert_eq!(arg_name, "format");
+                    assert_eq!(value, "xml");
+                    assert_eq!(choices, vec!["json".to_string(), "csv".to_string()]);
+                }
+                other => panic!("{:?}: expected InvalidChoice, got {:?}", line, other),
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_option_with_choices_keeps_its_default() {
+        let definition = create_choices_test_definition();
+        let parsed = CliParser::new(&definition).parse(&[]).unwrap();
+        assert_eq!(parsed.get("format"), Some(&"json".to_string()));
+    }
+
     fn create_repeatable_test_definition() -> CommandDefinition {
         let mut option_parameters = HashMap::new();
         option_parameters.insert(

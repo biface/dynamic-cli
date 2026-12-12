@@ -27,8 +27,10 @@
 
 use crate::context::ExecutionContext;
 use crate::error::{display_error, format_error, DynamicCliError, ExecutionError, Result};
+use crate::parser::globals::GlobalValues;
 use crate::parser::{CliParser, ParsedArgs, ReplParser};
 use crate::registry::CommandRegistry;
+use std::collections::HashMap;
 use std::path::Path;
 use std::process;
 
@@ -159,12 +161,7 @@ impl CliInterface {
     pub fn run(mut self, args: Vec<String>) -> Result<()> {
         // Handle empty arguments (show help or error)
         if args.is_empty() {
-            return Err(DynamicCliError::Parse(
-                crate::error::ParseError::InvalidSyntax {
-                    details: "No command specified".to_string(),
-                    hint: Some("Try 'help' to see available commands".to_string()),
-                },
-            ));
+            return Err(no_command_error());
         }
 
         self.dispatch(&args)
@@ -303,9 +300,19 @@ impl CliInterface {
     /// stray extra value" from "the next command" once arity is
     /// exhausted. No `--`-style local escape is implemented; documented
     /// as an accepted constraint, not scheduled for a fix.
+    ///
+    /// Global options (DD-034, #105) are recognised anywhere: before the
+    /// first command, and among the options of every segment. They hold
+    /// one value for the whole line, checked once every segment is
+    /// parsed, and every segment receives the same values.
     fn segment(&self, args: &[String]) -> Result<Vec<ResolvedSegment>> {
-        let mut segments = Vec::new();
-        let mut offset = 0;
+        let mut globals = GlobalValues::new(self.registry.global_options());
+        let mut parsed_segments = Vec::new();
+        let mut offset = globals.read_leading(args)?;
+
+        if offset == args.len() {
+            return Err(no_command_error());
+        }
 
         loop {
             let command_name = &args[offset];
@@ -330,12 +337,10 @@ impl CliInterface {
             })?;
 
             let parser = CliParser::new(definition);
-            let (parsed_map, consumed) = parser.parse_typed_segment(&args[offset + 1..])?;
+            let (parsed_map, consumed) =
+                parser.parse_typed_segment_with_globals(&args[offset + 1..], &mut globals)?;
 
-            segments.push(ResolvedSegment {
-                name: resolved_name.to_string(),
-                parsed: ParsedArgs::new(parsed_map),
-            });
+            parsed_segments.push((resolved_name.to_string(), parsed_map));
 
             let next = offset + 1 + consumed;
             if next == args.len() {
@@ -354,7 +359,17 @@ impl CliInterface {
             offset = next;
         }
 
-        Ok(segments)
+        // No launch values outside the REPL: defaults and required
+        // global options only
+        let global_values = globals.finish(&HashMap::new())?;
+
+        Ok(parsed_segments
+            .into_iter()
+            .map(|(name, parsed_map)| ResolvedSegment {
+                name,
+                parsed: ParsedArgs::new(parsed_map).with_globals(global_values.clone()),
+            })
+            .collect())
     }
 
     /// Execute one already-resolved, already-parsed segment.
@@ -572,6 +587,14 @@ fn wrap_line_error(line_number: usize, source: DynamicCliError) -> DynamicCliErr
     )))
 }
 
+/// Error for a line that holds no command, global options aside
+fn no_command_error() -> DynamicCliError {
+    DynamicCliError::Parse(crate::error::ParseError::InvalidSyntax {
+        details: "No command specified".to_string(),
+        hint: Some("Try 'help' to see available commands".to_string()),
+    })
+}
+
 /// Wrap a chain segment's failure with its 1-based position (#52 / #56),
 /// reusing the existing [`ExecutionError::CommandFailed`]
 /// variant — same idiom as [`wrap_line_error`] — and the existing
@@ -623,7 +646,9 @@ pub struct ScriptOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::schema::{ArgumentDefinition, ArgumentType, CommandDefinition};
+    use crate::config::schema::{
+        ArgumentDefinition, ArgumentType, CommandDefinition, OptionDefinition,
+    };
 
     // Test context
     #[derive(Default)]
@@ -1399,5 +1424,275 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains("line 1"));
         assert!(message.contains("Error in command 1/2 ('a')"));
+    }
+
+    // ── Global options (DD-034, #108) ───────────────────────────────────────
+
+    fn global_option(name: &str, short: &str, option_type: ArgumentType) -> OptionDefinition {
+        OptionDefinition {
+            name: name.to_string(),
+            short: Some(short.to_string()),
+            long: Some(name.to_string()),
+            option_type,
+            required: false,
+            default: None,
+            description: String::new(),
+            choices: vec![],
+            repeatable: false,
+            option_parameters: HashMap::new(),
+        }
+    }
+
+    /// Commands `config <source>` and `solve`, plus `--verbose`/`-v`,
+    /// `--project-dir`/`-d` (default `.`) and `--level`/`-l` (choices)
+    fn globals_registry() -> CommandRegistry {
+        let mut registry = CommandRegistry::new();
+        registry
+            .register_sync(
+                CommandDefinition {
+                    name: "config".to_string(),
+                    aliases: vec![],
+                    description: String::new(),
+                    required: false,
+                    arguments: vec![ArgumentDefinition {
+                        name: "source".to_string(),
+                        arg_type: ArgumentType::String,
+                        required: true,
+                        description: String::new(),
+                        validation: vec![],
+                        secure: false,
+                    }],
+                    options: vec![global_option("force", "f", ArgumentType::Bool)],
+                    implementation: "config_handler".to_string(),
+                    continue_on_failure: false,
+                    requires_success: false,
+                },
+                Box::new(TestHandler {
+                    name: "config".to_string(),
+                }),
+            )
+            .unwrap();
+        register_chain_command(&mut registry, "solve", false, false, false);
+
+        let mut project_dir = global_option("project-dir", "d", ArgumentType::Path);
+        project_dir.default = Some(".".to_string());
+        let mut level = global_option("level", "l", ArgumentType::String);
+        level.choices = vec!["strict".to_string(), "relaxed".to_string()];
+        registry.set_global_options(vec![
+            global_option("verbose", "v", ArgumentType::Bool),
+            project_dir,
+            level,
+        ]);
+        registry
+    }
+
+    fn globals_cli(registry: CommandRegistry) -> CliInterface {
+        CliInterface::new(registry, Box::new(TestContext::default()))
+    }
+
+    fn tokens(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_string).collect()
+    }
+
+    fn segment_line(line: &str) -> Result<Vec<ResolvedSegment>> {
+        globals_cli(globals_registry()).segment(&tokens(line))
+    }
+
+    #[test]
+    fn test_global_option_before_the_command() {
+        let segments = segment_line("--verbose -d out config model.yml").unwrap();
+        assert_eq!(segments.len(), 1);
+        let parsed = &segments[0].parsed;
+        assert_eq!(parsed.get_global("verbose"), Some("true"));
+        assert_eq!(parsed.get_global("project-dir"), Some("out"));
+        assert_eq!(parsed.get_scalar("source"), Some("model.yml"));
+    }
+
+    #[test]
+    fn test_global_option_after_the_command() {
+        let segments = segment_line("config model.yml -v --level=strict").unwrap();
+        let parsed = &segments[0].parsed;
+        assert_eq!(parsed.get_global("verbose"), Some("true"));
+        assert_eq!(parsed.get_global("level"), Some("strict"));
+        assert_eq!(parsed.get_scalar("source"), Some("model.yml"));
+        // Kept apart from the command's own options
+        assert_eq!(parsed.get_scalar("verbose"), None);
+    }
+
+    #[test]
+    fn test_global_option_in_the_middle_of_a_chain_reaches_every_command() {
+        let segments = segment_line("config model.yml --verbose solve").unwrap();
+        assert_eq!(segments.len(), 2);
+        for segment in &segments {
+            assert_eq!(segment.parsed.get_global("verbose"), Some("true"));
+            assert_eq!(segment.parsed.get_global("project-dir"), Some("."));
+        }
+        assert_eq!(segments[1].name, "solve");
+    }
+
+    #[test]
+    fn test_global_option_in_the_last_segment_reaches_the_first_command() {
+        let segments = segment_line("config model.yml solve -l relaxed").unwrap();
+        assert_eq!(segments[0].parsed.get_global("level"), Some("relaxed"));
+        assert_eq!(segments[1].parsed.get_global("level"), Some("relaxed"));
+    }
+
+    #[test]
+    fn test_global_option_given_twice_on_a_line_is_an_error() {
+        for line in [
+            "-v config model.yml --verbose",
+            "config model.yml -v solve -v",
+            "-v -v config model.yml",
+        ] {
+            match segment_line(line) {
+                Err(DynamicCliError::Parse(crate::error::ParseError::DuplicateGlobalOption {
+                    option,
+                    ..
+                })) => assert_eq!(option, "--verbose", "{}", line),
+                other => panic!("{}: expected DuplicateGlobalOption, got {:?}", line, other),
+            }
+        }
+    }
+
+    #[test]
+    fn test_required_global_option_missing_is_an_error_before_anything_runs() {
+        let mut registry = globals_registry();
+        let mut globals = registry.global_options().to_vec();
+        globals[2].required = true;
+        registry.set_global_options(globals);
+
+        let cli = globals_cli(registry);
+        match cli.segment(&tokens("config model.yml solve")) {
+            Err(DynamicCliError::Parse(crate::error::ParseError::MissingGlobalOption {
+                option,
+                ..
+            })) => assert_eq!(option, "--level"),
+            other => panic!("expected MissingGlobalOption, got {:?}", other),
+        }
+        assert!(cli
+            .segment(&tokens("config model.yml solve --level strict"))
+            .is_ok());
+    }
+
+    #[test]
+    fn test_global_option_value_outside_choices_is_an_error() {
+        assert!(matches!(
+            segment_line("config model.yml --level lax"),
+            Err(DynamicCliError::Parse(
+                crate::error::ParseError::InvalidChoice { .. }
+            ))
+        ));
+    }
+
+    #[test]
+    fn test_line_with_global_options_only_has_no_command() {
+        assert!(matches!(
+            segment_line("--verbose"),
+            Err(DynamicCliError::Parse(
+                crate::error::ParseError::InvalidSyntax { .. }
+            ))
+        ));
+    }
+
+    #[test]
+    fn test_unknown_option_suggests_global_flags() {
+        match segment_line("config model.yml --verbos") {
+            Err(DynamicCliError::Parse(crate::error::ParseError::UnknownOption {
+                suggestions,
+                ..
+            })) => assert!(suggestions.contains(&"verbose".to_string())),
+            other => panic!("expected UnknownOption, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_command_without_global_options_is_unchanged() {
+        let segments = segment_line("config model.yml -f").unwrap();
+        assert_eq!(segments[0].parsed.get_scalar("force"), Some("true"));
+        assert_eq!(segments[0].parsed.get_global("verbose"), None);
+        assert_eq!(segments[0].parsed.get_global("project-dir"), Some("."));
+    }
+
+    #[test]
+    fn test_registry_without_global_options_rejects_them_as_before() {
+        let cli = globals_cli(create_test_registry());
+        assert!(matches!(
+            cli.segment(&tokens("--verbose test")),
+            Err(DynamicCliError::Parse(
+                crate::error::ParseError::UnknownCommand { .. }
+            ))
+        ));
+        assert!(matches!(
+            cli.segment(&tokens("test --verbose")),
+            Err(DynamicCliError::Parse(
+                crate::error::ParseError::UnknownOption { .. }
+            ))
+        ));
+    }
+
+    /// Records the global values each handler receives
+    struct GlobalsProbe {
+        seen: std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>,
+    }
+
+    impl crate::executor::CommandHandler for GlobalsProbe {
+        fn execute(&self, _context: &mut dyn ExecutionContext, args: &ParsedArgs) -> Result<()> {
+            self.seen
+                .lock()
+                .unwrap()
+                .push(args.get_global("verbose").map(str::to_string));
+            Ok(())
+        }
+    }
+
+    fn probe_registry() -> (
+        CommandRegistry,
+        std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>,
+    ) {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut registry = CommandRegistry::new();
+        for name in ["a", "b"] {
+            registry
+                .register_sync(
+                    CommandDefinition {
+                        name: name.to_string(),
+                        aliases: vec![],
+                        description: String::new(),
+                        required: false,
+                        arguments: vec![],
+                        options: vec![],
+                        implementation: format!("{}_handler", name),
+                        continue_on_failure: false,
+                        requires_success: false,
+                    },
+                    Box::new(GlobalsProbe {
+                        seen: std::sync::Arc::clone(&seen),
+                    }),
+                )
+                .unwrap();
+        }
+        registry.set_global_options(vec![global_option("verbose", "v", ArgumentType::Bool)]);
+        (registry, seen)
+    }
+
+    #[test]
+    fn test_run_passes_global_values_to_every_handler_of_a_chain() {
+        let (registry, seen) = probe_registry();
+        globals_cli(registry).run(tokens("a -v b")).unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![Some("true".to_string()), Some("true".to_string())]
+        );
+    }
+
+    #[test]
+    fn test_run_script_reads_global_options_line_by_line() {
+        let (registry, seen) = probe_registry();
+        let script = write_script("-v a\nb\n");
+        let outcome = globals_cli(registry)
+            .run_script(script.path(), ScriptErrorPolicy::Abort)
+            .unwrap();
+        assert_eq!(outcome.lines_succeeded, 2);
+        assert_eq!(*seen.lock().unwrap(), vec![Some("true".to_string()), None]);
     }
 }

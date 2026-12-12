@@ -30,6 +30,7 @@
 //! # }
 //! ```
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -388,6 +389,11 @@ pub struct ReplInterface {
     /// order. Defaults only when no config was supplied. Shared with the
     /// completer.
     directives: Arc<[DirectiveDefinition]>,
+
+    /// Global option values given when the REPL was launched
+    /// (`app --verbose`), valid for the whole session. A line may not
+    /// give them again. Empty unless set by `CliApp::run()`.
+    launch_globals: HashMap<String, String>,
 }
 
 /// What the REPL session does after a line
@@ -507,6 +513,7 @@ impl ReplInterface {
             help_formatter,
             prompt_multiline: None,
             directives,
+            launch_globals: HashMap::new(),
         };
 
         repl.load_history();
@@ -550,6 +557,13 @@ impl ReplInterface {
     /// ```
     pub fn with_prompt_multiline(mut self, prompt: String) -> Self {
         self.prompt_multiline = Some(prompt);
+        self
+    }
+
+    /// Set the global option values given at launch, valid for the whole
+    /// session (DD-034, #105)
+    pub(crate) fn with_launch_globals(mut self, launch_globals: HashMap<String, String>) -> Self {
+        self.launch_globals = launch_globals;
         self
     }
 
@@ -1138,7 +1152,7 @@ impl ReplInterface {
 
         let parser = ReplParser::new(&self.registry);
         let parsed = parser
-            .parse_line_typed(line)
+            .parse_line_typed_with_launch(line, &self.launch_globals)
             .map_err(|e| self.complete_unknown_command(e))?;
 
         // Write to history only on successful parse and when no secure
@@ -3071,5 +3085,201 @@ mod tests {
 
         assert_eq!(repl.handle_line(&line).unwrap(), SessionControl::Continue);
         assert_eq!(executed(&repl), vec!["test", "test"]);
+    }
+
+    // ── Global options and launch values — DD-034 (#105), #108 ─────────────
+
+    /// Records `(verbose, level)` as received by each `probe` call
+    #[derive(Default)]
+    struct GlobalsContext {
+        received: Vec<(Option<String>, Option<String>)>,
+    }
+
+    impl ExecutionContext for GlobalsContext {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    struct GlobalsHandler;
+
+    impl crate::executor::CommandHandler for GlobalsHandler {
+        fn execute(&self, context: &mut dyn ExecutionContext, args: &ParsedArgs) -> Result<()> {
+            let ctx = crate::context::downcast_mut::<GlobalsContext>(context).unwrap();
+            ctx.received.push((
+                args.get_global("verbose").map(str::to_string),
+                args.get_global("level").map(str::to_string),
+            ));
+            Ok(())
+        }
+    }
+
+    /// REPL with a `probe` command, `--verbose`/`-v` and `--level`
+    /// (choices, `required` if `level_required`), and `launch` as the
+    /// values given at launch
+    fn globals_repl_with(launch: &[(&str, &str)], level_required: bool) -> ReplInterface {
+        let flag = |name: &str, short: &str, option_type| OptionDefinition {
+            name: name.to_string(),
+            short: Some(short.to_string()),
+            long: Some(name.to_string()),
+            option_type,
+            required: false,
+            default: None,
+            description: String::new(),
+            choices: vec![],
+            repeatable: false,
+            option_parameters: HashMap::new(),
+        };
+        let mut level = flag("level", "l", ArgumentType::String);
+        level.choices = vec!["strict".to_string(), "relaxed".to_string()];
+        level.required = level_required;
+
+        let mut registry = CommandRegistry::new();
+        registry
+            .register_sync(
+                CommandDefinition {
+                    name: "probe".to_string(),
+                    aliases: vec![],
+                    description: String::new(),
+                    required: false,
+                    arguments: vec![],
+                    options: vec![],
+                    implementation: "probe_handler".to_string(),
+                    continue_on_failure: false,
+                    requires_success: false,
+                },
+                Box::new(GlobalsHandler),
+            )
+            .unwrap();
+        registry.set_global_options(vec![flag("verbose", "v", ArgumentType::Bool), level]);
+
+        ReplInterface::new(
+            registry,
+            Box::new(GlobalsContext::default()),
+            "test".to_string(),
+            None,
+            None,
+        )
+        .unwrap()
+        .with_launch_globals(
+            launch
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        )
+    }
+
+    fn globals_repl(launch: &[(&str, &str)]) -> ReplInterface {
+        globals_repl_with(launch, false)
+    }
+
+    fn globals_received(repl: &ReplInterface) -> Vec<(Option<String>, Option<String>)> {
+        crate::context::downcast_ref::<GlobalsContext>(&*repl.context)
+            .unwrap()
+            .received
+            .clone()
+    }
+
+    fn some(value: &str) -> Option<String> {
+        Some(value.to_string())
+    }
+
+    #[test]
+    fn test_repl_global_option_before_and_after_the_command() {
+        let mut repl = globals_repl(&[]);
+        repl.execute_line("-v probe").unwrap();
+        repl.execute_line("probe --level strict").unwrap();
+        assert_eq!(
+            globals_received(&repl),
+            vec![(some("true"), None), (None, some("strict"))]
+        );
+    }
+
+    #[test]
+    fn test_repl_global_option_given_twice_on_a_line_is_an_error() {
+        let mut repl = globals_repl(&[]);
+        assert!(matches!(
+            repl.execute_line("-v probe -v"),
+            Err(DynamicCliError::Parse(
+                ParseError::DuplicateGlobalOption { .. }
+            ))
+        ));
+        assert!(globals_received(&repl).is_empty());
+    }
+
+    #[test]
+    fn test_repl_launch_value_is_received_by_every_line() {
+        let mut repl = globals_repl(&[("verbose", "true")]);
+        repl.execute_line("probe").unwrap();
+        repl.execute_line("probe").unwrap();
+        assert_eq!(
+            globals_received(&repl),
+            vec![(some("true"), None), (some("true"), None)]
+        );
+    }
+
+    #[test]
+    fn test_repl_launch_value_is_received_by_load() {
+        let mut repl = globals_repl(&[("verbose", "true")]);
+        let script = write_script("probe\nprobe --level relaxed\n");
+        let line = format!(":load {}", script.path().display());
+        repl.handle_line(&line).unwrap();
+        assert_eq!(
+            globals_received(&repl),
+            vec![(some("true"), None), (some("true"), some("relaxed"))]
+        );
+    }
+
+    #[test]
+    fn test_repl_line_giving_a_launch_value_again_is_an_error() {
+        let mut repl = globals_repl(&[("verbose", "true")]);
+        for line in ["probe -v", "--verbose probe"] {
+            match repl.execute_line(line) {
+                Err(DynamicCliError::Parse(ParseError::GlobalOptionSetAtLaunch {
+                    option, ..
+                })) => assert_eq!(option, "--verbose", "{}", line),
+                other => panic!(
+                    "{}: expected GlobalOptionSetAtLaunch, got {:?}",
+                    line, other
+                ),
+            }
+        }
+        assert!(globals_received(&repl).is_empty());
+    }
+
+    #[test]
+    fn test_repl_option_not_set_at_launch_is_given_for_one_line() {
+        let mut repl = globals_repl(&[("verbose", "true")]);
+        repl.execute_line("probe --level strict").unwrap();
+        repl.execute_line("probe").unwrap();
+        assert_eq!(
+            globals_received(&repl),
+            vec![(some("true"), some("strict")), (some("true"), None)]
+        );
+    }
+
+    #[test]
+    fn test_repl_required_global_option_missing_is_an_error() {
+        let mut repl = globals_repl_with(&[], true);
+
+        assert!(matches!(
+            repl.execute_line("probe"),
+            Err(DynamicCliError::Parse(
+                ParseError::MissingGlobalOption { .. }
+            ))
+        ));
+        repl.execute_line("probe -l relaxed").unwrap();
+        assert_eq!(globals_received(&repl), vec![(None, some("relaxed"))]);
+    }
+
+    #[test]
+    fn test_repl_required_global_option_set_at_launch_satisfies_every_line() {
+        let mut repl = globals_repl_with(&[("level", "strict")], true);
+
+        repl.execute_line("probe").unwrap();
+        assert_eq!(globals_received(&repl), vec![(None, some("strict"))]);
     }
 }
