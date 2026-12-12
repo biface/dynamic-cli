@@ -497,6 +497,75 @@ pub enum ParseError {
         /// Actionable hint surfaced to the user (not part of the Display string)
         suggestion: Option<String>,
     },
+
+    /// Global option given more than once on a line
+    ///
+    /// A global option holds one value for the whole line, chained
+    /// commands included, so it may be given at most once.
+    ///
+    /// `option` is the flag as declared, with its dashes (`--verbose`, or
+    /// `-v` for an option without a long form).
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use dynamic_cli::error::ParseError;
+    ///
+    /// let error = ParseError::DuplicateGlobalOption {
+    ///     option: "--verbose".to_string(),
+    ///     suggestion: Some("Give --verbose once, anywhere on the line.".to_string()),
+    /// };
+    /// assert!(format!("{}", error).contains("--verbose"));
+    /// ```
+    #[error("Global option {option} is given more than once")]
+    DuplicateGlobalOption {
+        option: String,
+        /// Actionable hint surfaced to the user (not part of the Display string)
+        suggestion: Option<String>,
+    },
+
+    /// Global option given on a REPL line while its value was set at launch
+    ///
+    /// A value given when the REPL is launched (`app --verbose`) applies
+    /// to the whole session and cannot be given again on a line.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use dynamic_cli::error::ParseError;
+    ///
+    /// let error = ParseError::GlobalOptionSetAtLaunch {
+    ///     option: "--level".to_string(),
+    ///     suggestion: None,
+    /// };
+    /// assert!(format!("{}", error).contains("set at launch"));
+    /// ```
+    #[error("Global option {option} was set at launch for the whole session")]
+    GlobalOptionSetAtLaunch {
+        option: String,
+        /// Actionable hint surfaced to the user (not part of the Display string)
+        suggestion: Option<String>,
+    },
+
+    /// Required global option missing from the line and from the launch values
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use dynamic_cli::error::ParseError;
+    ///
+    /// let error = ParseError::MissingGlobalOption {
+    ///     option: "--level".to_string(),
+    ///     suggestion: None,
+    /// };
+    /// assert!(format!("{}", error).contains("--level"));
+    /// ```
+    #[error("Missing required global option: {option}")]
+    MissingGlobalOption {
+        option: String,
+        /// Actionable hint surfaced to the user (not part of the Display string)
+        suggestion: Option<String>,
+    },
 }
 
 // ═══════════════════════════════════════════════════════════

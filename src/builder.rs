@@ -50,6 +50,7 @@ use crate::error::{ConfigError, DynamicCliError, Result};
 use crate::executor::{AsyncCommandHandler, CommandHandler};
 use crate::help::{command_help_footer, DefaultHelpFormatter, HelpFormatter};
 use crate::interface::{CliInterface, ReplInterface};
+use crate::parser::globals::GlobalValues;
 use crate::plugin::Plugin;
 use crate::registry::CommandRegistry;
 use std::collections::HashMap;
@@ -647,6 +648,9 @@ impl CliBuilder {
             }
         }
 
+        // DD-034 (#105): parsers reach the global options through the registry
+        registry.set_global_options(config.global_options.clone());
+
         // Determine prompt
         let prompt = self
             .prompt
@@ -890,13 +894,19 @@ impl CliApp {
     /// # }
     /// ```
     pub fn run_repl(self) -> Result<()> {
+        self.run_repl_with(HashMap::new())
+    }
+
+    /// Run in REPL mode with the global option values given at launch
+    fn run_repl_with(self, launch_globals: HashMap<String, String>) -> Result<()> {
         let mut repl = ReplInterface::new(
             self.registry,
             self.context,
             self.prompt,
             Some(self.config),
             self.help_formatter,
-        )?;
+        )?
+        .with_launch_globals(launch_globals);
 
         if let Some(prompt_multiline) = self.prompt_multiline {
             repl = repl.with_prompt_multiline(prompt_multiline);
@@ -908,8 +918,10 @@ impl CliApp {
     /// Run with automatic mode detection
     ///
     /// Decides between CLI and REPL based on command-line arguments:
-    /// - If arguments provided → CLI mode
     /// - If no arguments → REPL mode
+    /// - If the arguments are only global options → REPL mode, with those
+    ///   values applied to every line of the session (`app --verbose`)
+    /// - Otherwise → CLI mode
     ///
     /// This is the recommended method for most applications.
     ///
@@ -945,14 +957,38 @@ impl CliApp {
     pub fn run(self) -> Result<()> {
         let args: Vec<String> = std::env::args().skip(1).collect();
 
-        if args.is_empty() {
-            // No arguments → REPL mode
-            self.run_repl()
-        } else {
-            // Arguments provided → CLI mode
-            self.run_cli(args)
+        match self.launch_mode(&args) {
+            LaunchMode::Repl(launch_globals) => self.run_repl_with(launch_globals),
+            LaunchMode::Cli => self.run_cli(args),
         }
     }
+
+    /// Choose the mode for the launch arguments of [`Self::run`]
+    ///
+    /// DD-034 (#105): a launch line holding only global options opens the
+    /// REPL with those values. A launch line whose global options are
+    /// malformed (missing value, given twice, outside `choices`) goes to
+    /// CLI mode, which reports the error as it does for any other line.
+    fn launch_mode(&self, args: &[String]) -> LaunchMode {
+        if args.is_empty() {
+            return LaunchMode::Repl(HashMap::new());
+        }
+
+        let mut globals = GlobalValues::new(self.registry.global_options());
+        match globals.read_leading(args) {
+            Ok(read) if read == args.len() => LaunchMode::Repl(globals.into_given()),
+            _ => LaunchMode::Cli,
+        }
+    }
+}
+
+/// Mode chosen by [`CliApp::run`] from the launch arguments
+#[derive(Debug, PartialEq)]
+enum LaunchMode {
+    /// REPL, with the global option values given at launch
+    Repl(HashMap<String, String>),
+    /// CLI, the arguments being a command line
+    Cli,
 }
 
 #[cfg(test)]
@@ -1105,6 +1141,144 @@ mod tests {
             .build();
 
         assert!(app.is_ok());
+    }
+
+    #[test]
+    fn test_builder_build_passes_global_options_to_the_registry() {
+        use crate::config::schema::{ArgumentType, OptionDefinition};
+
+        let mut config = create_test_config();
+        config.global_options = vec![OptionDefinition {
+            name: "verbose".to_string(),
+            short: Some("v".to_string()),
+            long: Some("verbose".to_string()),
+            option_type: ArgumentType::Bool,
+            required: false,
+            default: None,
+            description: "More detail".to_string(),
+            choices: vec![],
+            repeatable: false,
+            option_parameters: std::collections::HashMap::new(),
+        }];
+
+        let app = CliBuilder::new()
+            .config(config)
+            .context(Box::new(TestContext::default()))
+            .register_sync_handler(
+                "test_handler",
+                Box::new(TestHandler {
+                    name: "test".to_string(),
+                }),
+            )
+            .build()
+            .unwrap();
+
+        assert_eq!(app.registry.global_options().len(), 1);
+        assert_eq!(app.registry.global_options()[0].name, "verbose");
+    }
+
+    /// `create_test_config()` plus `--verbose`/`-v` and `--level`
+    /// (choices) as global options
+    fn app_with_globals() -> CliApp {
+        use crate::config::schema::{ArgumentType, OptionDefinition};
+
+        let flag = |name: &str, short: &str, option_type| OptionDefinition {
+            name: name.to_string(),
+            short: Some(short.to_string()),
+            long: Some(name.to_string()),
+            option_type,
+            required: false,
+            default: None,
+            description: String::new(),
+            choices: vec![],
+            repeatable: false,
+            option_parameters: HashMap::new(),
+        };
+        let mut level = flag("level", "l", ArgumentType::String);
+        level.choices = vec!["strict".to_string(), "relaxed".to_string()];
+
+        let mut config = create_test_config();
+        config.global_options = vec![flag("verbose", "v", ArgumentType::Bool), level];
+
+        CliBuilder::new()
+            .config(config)
+            .context(Box::new(TestContext::default()))
+            .register_sync_handler(
+                "test_handler",
+                Box::new(TestHandler {
+                    name: "test".to_string(),
+                }),
+            )
+            .build()
+            .unwrap()
+    }
+
+    fn launch_args(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn test_launch_without_arguments_opens_the_repl() {
+        assert_eq!(
+            app_with_globals().launch_mode(&[]),
+            LaunchMode::Repl(HashMap::new())
+        );
+    }
+
+    #[test]
+    fn test_launch_with_a_command_runs_the_cli() {
+        let app = app_with_globals();
+        for line in ["test", "-v test", "test -v", "--help", "--help test"] {
+            assert_eq!(
+                app.launch_mode(&launch_args(line)),
+                LaunchMode::Cli,
+                "{}",
+                line
+            );
+        }
+    }
+
+    #[test]
+    fn test_launch_with_global_options_only_opens_the_repl_with_their_values() {
+        let expected = HashMap::from([
+            ("verbose".to_string(), "true".to_string()),
+            ("level".to_string(), "strict".to_string()),
+        ]);
+        assert_eq!(
+            app_with_globals().launch_mode(&launch_args("-v --level strict")),
+            LaunchMode::Repl(expected)
+        );
+    }
+
+    #[test]
+    fn test_launch_with_malformed_global_options_runs_the_cli() {
+        // The CLI path reports the error, as for any other line
+        let app = app_with_globals();
+        for line in ["-v -v", "--level", "--level lax"] {
+            assert_eq!(
+                app.launch_mode(&launch_args(line)),
+                LaunchMode::Cli,
+                "{}",
+                line
+            );
+        }
+    }
+
+    #[test]
+    fn test_launch_without_declared_global_options_is_unchanged() {
+        let app = CliBuilder::new()
+            .config(create_test_config())
+            .context(Box::new(TestContext::default()))
+            .register_sync_handler(
+                "test_handler",
+                Box::new(TestHandler {
+                    name: "test".to_string(),
+                }),
+            )
+            .build()
+            .unwrap();
+        assert_eq!(app.launch_mode(&launch_args("--verbose")), LaunchMode::Cli);
+        assert_eq!(app.launch_mode(&[]), LaunchMode::Repl(HashMap::new()));
     }
 
     #[test]

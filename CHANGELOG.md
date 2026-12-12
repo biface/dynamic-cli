@@ -15,6 +15,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#106](https://github.com/biface/dcli/issues/106)): parse a REPL line
   with repeatable options kept; `arguments` is a `ParsedArgs`, ready to
   hand to a handler. `parse_line()` and `ParsedCommand` are unchanged.
+- **Global options** ([#108](https://github.com/biface/dcli/issues/108)):
+  options declared in `global_options` are now recognised by the CLI, by
+  scripts and by the REPL, anywhere on a line, before the first command
+  included and in every command of a chain. A global option holds one
+  value for the whole line: giving it twice is an error, every command
+  of a chain receives the same value, defaults are applied, a
+  `required: true` global option missing from the line fails it before
+  anything runs, and a value outside `choices` is rejected. Handlers
+  read the values with **`ParsedArgs::get_global()`**; they are kept
+  apart from the command's own arguments and options.
+  `CommandRegistry::set_global_options()` / `global_options()` carry the
+  definitions to the parsers (`CliBuilder::build()` sets them from the
+  configuration). New `ParseError` variants: `DuplicateGlobalOption`,
+  `GlobalOptionSetAtLaunch`, `MissingGlobalOption`.
+- **Global options at REPL launch**
+  ([#108](https://github.com/biface/dcli/issues/108)): `CliApp::run()`
+  opens the REPL when the launch arguments hold only global options
+  (`app --verbose`), and those values apply to every line of the
+  session, `:load` included. A line cannot give them again; a global
+  option not set at launch may be given on a line, for that line only.
 
 ### Fixed
 
@@ -28,6 +48,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#106](https://github.com/biface/dcli/issues/106)): a REPL line that
   gives a value to a secure sub-parameter of a repeatable option is no
   longer written to the history.
+- **Option values are checked against `choices`**
+  ([#117](https://github.com/biface/dcli/issues/117)): a scalar option
+  declaring `choices` accepted any value of its type, although the
+  schema documents the list as the allowed values. A value outside the
+  list now fails with `ParseError::InvalidChoice`, in CLI, scripts and
+  REPL. A command line that relied on an undeclared value has to use one
+  of the declared choices, or the configuration has to list it.
+
+### Changed — Breaking
+
+- **Global options are validated against command options**
+  ([#108](https://github.com/biface/dcli/issues/108)): `global_options`
+  are now checked like command options (unique names, unique short and
+  long flags), a global option can no longer be `repeatable: true`, and
+  a command option can no longer reuse the `name`, `long` or `short` of
+  a global option. Such configurations used to load; they now fail
+  validation with `ConfigError::InvalidSchema`.
+
+  Migration: rename the command option that clashes, or remove it and
+  read the global value instead. A repeatable global option has to move
+  back to the commands that need it.
+- **Global options are parsed**
+  ([#108](https://github.com/biface/dcli/issues/108)): a global option
+  used to be accepted in the configuration and rejected on use
+  (`UnknownOption`). It is now parsed and passed to every handler, so a
+  `required: true` global option is now enforced on every line.
+
+  Migration: read the value with `ParsedArgs::get_global()`. A
+  `required: true` global option that was declared but never meant to
+  be enforced must become optional.
 
 ### Maintenance
 

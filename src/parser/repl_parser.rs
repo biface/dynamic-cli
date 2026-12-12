@@ -55,7 +55,8 @@
 
 use crate::config::schema::CommandDefinition;
 use crate::error::{ParseError, Result};
-use crate::parser::cli_parser::CliParser;
+use crate::parser::cli_parser::{CliParser, ParsedValue};
+use crate::parser::globals::GlobalValues;
 use crate::parser::ParsedArgs;
 use crate::registry::CommandRegistry;
 use std::collections::HashMap;
@@ -188,8 +189,8 @@ impl<'a> ReplParser<'a> {
     /// as arguments and options.
     ///
     /// Values come back as plain strings, through [`CliParser::parse`]:
-    /// repeatable options are validated but left out of the result. Use
-    /// [`Self::parse_line_typed`] to keep them.
+    /// repeatable options and global options are validated but left out
+    /// of the result. Use [`Self::parse_line_typed`] to keep them.
     ///
     /// # Arguments
     ///
@@ -223,8 +224,18 @@ impl<'a> ReplParser<'a> {
     /// let parsed = parser.parse_line("run --verbose --count=10").unwrap();
     /// ```
     pub fn parse_line(&self, line: &str) -> Result<ParsedCommand> {
-        let (command_name, definition, args) = self.resolve_line(line)?;
-        let arguments = CliParser::new(definition).parse(&args)?;
+        let mut globals = GlobalValues::new(self.registry.global_options());
+        let (command_name, definition, args) = self.resolve_line(line, &mut globals)?;
+        let typed = CliParser::new(definition).parse_typed_with_globals(&args, &mut globals)?;
+        globals.finish(&HashMap::new())?;
+
+        let arguments = typed
+            .into_iter()
+            .filter_map(|(name, value)| match value {
+                ParsedValue::Scalar(s) => Some((name, s)),
+                ParsedValue::Repeated(_) => None,
+            })
+            .collect();
 
         Ok(ParsedCommand {
             command_name,
@@ -241,11 +252,17 @@ impl<'a> ReplParser<'a> {
     /// [`ParsedArgs::get_repeated`]. Scalar values are reachable through
     /// [`ParsedArgs::get_scalar`], as with the CLI.
     ///
+    /// Global options declared in the registry
+    /// ([`CommandRegistry::set_global_options`]) are accepted anywhere on
+    /// the line, before the command name included, and reachable through
+    /// [`ParsedArgs::get_global`], defaults applied.
+    ///
     /// # Errors
     ///
     /// Those of [`Self::parse_line`], plus the errors raised for
     /// repeatable options (unknown discriminant, unknown or missing
-    /// sub-parameter, duplicate occurrence), identical to the CLI's.
+    /// sub-parameter, duplicate occurrence), identical to the CLI's, and
+    /// for global options (given twice, required but missing).
     ///
     /// # Example
     ///
@@ -314,12 +331,27 @@ impl<'a> ReplParser<'a> {
     /// assert_eq!(occurrences[1].params.get("name"), Some(&"B".to_string()));
     /// ```
     pub fn parse_line_typed(&self, line: &str) -> Result<ParsedTypedCommand> {
-        let (command_name, definition, args) = self.resolve_line(line)?;
-        let arguments = ParsedArgs::new(CliParser::new(definition).parse_typed(&args)?);
+        self.parse_line_typed_with_launch(line, &HashMap::new())
+    }
+
+    /// [`Self::parse_line_typed`], with the global option values set when
+    /// the REPL was launched
+    ///
+    /// A launch value applies to the line unless the line gives the same
+    /// option again, which is an error.
+    pub(crate) fn parse_line_typed_with_launch(
+        &self,
+        line: &str,
+        launch: &HashMap<String, String>,
+    ) -> Result<ParsedTypedCommand> {
+        let mut globals = GlobalValues::new(self.registry.global_options());
+        let (command_name, definition, args) = self.resolve_line(line, &mut globals)?;
+        let values = CliParser::new(definition).parse_typed_with_globals(&args, &mut globals)?;
+        let global_values = globals.finish(launch)?;
 
         Ok(ParsedTypedCommand {
             command_name,
-            arguments,
+            arguments: ParsedArgs::new(values).with_globals(global_values),
         })
     }
 
@@ -328,9 +360,14 @@ impl<'a> ReplParser<'a> {
     /// Shared by [`Self::parse_line`] and [`Self::parse_line_typed`],
     /// which differ only in how the remaining tokens are parsed.
     ///
+    /// Global options before the command name are recorded in `globals`.
     /// Returns the canonical command name, its definition and the tokens
     /// that follow the command name.
-    fn resolve_line(&self, line: &str) -> Result<(String, &'a CommandDefinition, Vec<String>)> {
+    fn resolve_line(
+        &self,
+        line: &str,
+        globals: &mut GlobalValues<'a>,
+    ) -> Result<(String, &'a CommandDefinition, Vec<String>)> {
         // Tokenize the line (respecting quotes)
         let tokens = self.tokenize(line)?;
 
@@ -342,8 +379,18 @@ impl<'a> ReplParser<'a> {
             .into());
         }
 
-        // First token is the command name
-        let input_name = &tokens[0];
+        // DD-034 (#105): global options may come before the command name
+        let start = globals.read_leading(&tokens)?;
+        if start == tokens.len() {
+            return Err(ParseError::InvalidSyntax {
+                details: "No command specified".to_string(),
+                hint: Some("Type a command or 'help' for available commands".to_string()),
+            }
+            .into());
+        }
+
+        // First remaining token is the command name
+        let input_name = &tokens[start];
 
         // Resolve command name (handles aliases)
         let command_name = self
@@ -372,7 +419,7 @@ impl<'a> ReplParser<'a> {
             .get_definition(&command_name)
             .expect("Command definition must exist after resolution");
 
-        Ok((command_name, definition, tokens[1..].to_vec()))
+        Ok((command_name, definition, tokens[start + 1..].to_vec()))
     }
 
     /// Tokenize a command line into arguments
@@ -1073,5 +1120,149 @@ mod tests {
             arguments: ParsedArgs::default(),
         };
         assert_eq!(typed.clone(), typed);
+    }
+
+    // ── Global options (DD-034, #108) ───────────────────────────────────────
+
+    /// `create_test_registry()` plus `--verbose`/`-v` and `--level`
+    /// (choices, default `relaxed`)
+    fn globals_registry(level_required: bool) -> CommandRegistry {
+        let mut registry = create_test_registry();
+        let flag = |name: &str, short: Option<&str>, option_type| OptionDefinition {
+            name: name.to_string(),
+            short: short.map(str::to_string),
+            long: Some(name.to_string()),
+            option_type,
+            required: false,
+            default: None,
+            description: String::new(),
+            choices: vec![],
+            repeatable: false,
+            option_parameters: HashMap::new(),
+        };
+        let mut level = flag("level", None, ArgumentType::String);
+        level.choices = vec!["strict".to_string(), "relaxed".to_string()];
+        if level_required {
+            level.required = true;
+        } else {
+            level.default = Some("relaxed".to_string());
+        }
+        registry.set_global_options(vec![flag("verbose", Some("v"), ArgumentType::Bool), level]);
+        registry
+    }
+
+    #[test]
+    fn test_parse_line_typed_global_option_before_and_after_the_command() {
+        let registry = globals_registry(false);
+        let parser = ReplParser::new(&registry);
+
+        for line in [
+            "-v hello Alice --loud",
+            "hello Alice -v --loud",
+            "hi --verbose Alice -l",
+        ] {
+            let parsed = parser.parse_line_typed(line).unwrap();
+            assert_eq!(parsed.command_name, "hello", "{}", line);
+            assert_eq!(
+                parsed.arguments.get_global("verbose"),
+                Some("true"),
+                "{}",
+                line
+            );
+            assert_eq!(
+                parsed.arguments.get_global("level"),
+                Some("relaxed"),
+                "{}",
+                line
+            );
+            assert_eq!(
+                parsed.arguments.get_scalar("name"),
+                Some("Alice"),
+                "{}",
+                line
+            );
+            assert_eq!(
+                parsed.arguments.get_scalar("loud"),
+                Some("true"),
+                "{}",
+                line
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_line_typed_global_option_given_twice_is_an_error() {
+        let registry = globals_registry(false);
+        let parser = ReplParser::new(&registry);
+        assert!(matches!(
+            parser.parse_line_typed("-v hello Alice --verbose"),
+            Err(crate::error::DynamicCliError::Parse(
+                ParseError::DuplicateGlobalOption { .. }
+            ))
+        ));
+    }
+
+    #[test]
+    fn test_parse_line_typed_required_global_option_missing_is_an_error() {
+        let registry = globals_registry(true);
+        let parser = ReplParser::new(&registry);
+        assert!(matches!(
+            parser.parse_line_typed("hello Alice"),
+            Err(crate::error::DynamicCliError::Parse(
+                ParseError::MissingGlobalOption { .. }
+            ))
+        ));
+        let parsed = parser
+            .parse_line_typed("hello Alice --level strict")
+            .unwrap();
+        assert_eq!(parsed.arguments.get_global("level"), Some("strict"));
+    }
+
+    #[test]
+    fn test_parse_line_typed_with_launch_values() {
+        let registry = globals_registry(true);
+        let parser = ReplParser::new(&registry);
+        let launch = HashMap::from([("level".to_string(), "strict".to_string())]);
+
+        let parsed = parser
+            .parse_line_typed_with_launch("hello Alice -v", &launch)
+            .unwrap();
+        assert_eq!(parsed.arguments.get_global("level"), Some("strict"));
+        assert_eq!(parsed.arguments.get_global("verbose"), Some("true"));
+
+        assert!(matches!(
+            parser.parse_line_typed_with_launch("hello Alice --level relaxed", &launch),
+            Err(crate::error::DynamicCliError::Parse(
+                ParseError::GlobalOptionSetAtLaunch { .. }
+            ))
+        ));
+    }
+
+    #[test]
+    fn test_parse_line_typed_global_options_only_is_an_error() {
+        let registry = globals_registry(false);
+        let parser = ReplParser::new(&registry);
+        assert!(matches!(
+            parser.parse_line_typed("--verbose"),
+            Err(crate::error::DynamicCliError::Parse(
+                ParseError::InvalidSyntax { .. }
+            ))
+        ));
+    }
+
+    #[test]
+    fn test_parse_line_accepts_and_drops_global_options() {
+        let registry = globals_registry(false);
+        let parser = ReplParser::new(&registry);
+        let parsed = parser.parse_line("-v hello Alice").unwrap();
+        assert_eq!(parsed.arguments.get("name"), Some(&"Alice".to_string()));
+        assert!(!parsed.arguments.contains_key("verbose"));
+
+        assert!(matches!(
+            parser.parse_line("-v hello Alice -v"),
+            Err(crate::error::DynamicCliError::Parse(
+                ParseError::DuplicateGlobalOption { .. }
+            ))
+        ));
     }
 }
