@@ -58,7 +58,7 @@
 //! # Ok::<(), dynamic_cli::error::DynamicCliError>(())
 //! ```
 
-use crate::config::schema::CommandDefinition;
+use crate::config::schema::{CommandDefinition, OptionDefinition};
 use crate::error::{RegistryError, Result};
 use crate::executor::{AsyncCommandHandler, CommandHandler};
 use std::collections::HashMap;
@@ -131,6 +131,10 @@ pub struct CommandRegistry {
     ///
     /// This allows O(1) resolution of aliases to command names.
     aliases: HashMap<String, String>,
+
+    /// Global options of the application, recognised on every command
+    /// line besides the options of each command. Empty by default.
+    global_options: Vec<OptionDefinition>,
 }
 
 impl CommandRegistry {
@@ -148,6 +152,7 @@ impl CommandRegistry {
         Self {
             commands: HashMap::new(),
             aliases: HashMap::new(),
+            global_options: Vec::new(),
         }
     }
 
@@ -716,6 +721,52 @@ impl CommandRegistry {
     /// ```
     pub fn contains(&self, name: &str) -> bool {
         self.resolve_name(name).is_some()
+    }
+
+    /// Set the global options recognised on every command line
+    ///
+    /// Global options apply to every command: the CLI and the REPL accept
+    /// them anywhere on a line, before the first command included, and
+    /// pass their values to every handler through
+    /// [`ParsedArgs::get_global`](crate::parser::ParsedArgs::get_global).
+    ///
+    /// [`CliBuilder::build`](crate::builder::CliBuilder::build) sets them
+    /// from `global_options` in the configuration. Call this method only
+    /// when building a registry by hand. The definitions are not checked
+    /// here: run [`validate_config`](crate::config::validator::validate_config)
+    /// on the configuration they come from.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use dynamic_cli::registry::CommandRegistry;
+    /// use dynamic_cli::config::schema::{ArgumentType, OptionDefinition};
+    /// use std::collections::HashMap;
+    ///
+    /// let mut registry = CommandRegistry::new();
+    /// registry.set_global_options(vec![OptionDefinition {
+    ///     name: "verbose".to_string(),
+    ///     short: Some("v".to_string()),
+    ///     long: Some("verbose".to_string()),
+    ///     option_type: ArgumentType::Bool,
+    ///     required: false,
+    ///     default: None,
+    ///     description: "More detail".to_string(),
+    ///     choices: vec![],
+    ///     repeatable: false,
+    ///     option_parameters: HashMap::new(),
+    /// }]);
+    /// assert_eq!(registry.global_options().len(), 1);
+    /// ```
+    pub fn set_global_options(&mut self, options: Vec<OptionDefinition>) {
+        self.global_options = options;
+    }
+
+    /// Global options recognised on every command line
+    ///
+    /// Empty unless [`Self::set_global_options`] was called.
+    pub fn global_options(&self) -> &[OptionDefinition] {
+        &self.global_options
     }
 }
 

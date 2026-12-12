@@ -194,6 +194,7 @@ use std::collections::HashMap;
 
 // Public submodules
 pub mod cli_parser;
+pub(crate) mod globals;
 pub mod repl_parser;
 pub mod type_parser;
 
@@ -208,6 +209,10 @@ pub use repl_parser::{ParsedCommand, ParsedTypedCommand, ReplParser};
 /// so handlers never need to match on [`ParsedValue`] directly. Introduced
 /// in v0.6.0 (#39) to replace `&HashMap<String, String>`, which
 /// could not represent repeatable options.
+///
+/// Also carries the values of the global options, read with
+/// [`Self::get_global`]. They are kept apart from the command's own
+/// arguments and options.
 ///
 /// Lives directly in `parser` rather than nested under `cli_parser`: it is
 /// the shared type consumed by every handler regardless of dispatch path
@@ -226,12 +231,29 @@ pub use repl_parser::{ParsedCommand, ParsedTypedCommand, ReplParser};
 /// assert_eq!(args.get_scalar("missing"), None);
 /// ```
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct ParsedArgs(HashMap<String, ParsedValue>);
+pub struct ParsedArgs {
+    /// Arguments and options of the command
+    values: HashMap<String, ParsedValue>,
+
+    /// Values of the global options, defaults applied
+    globals: HashMap<String, String>,
+}
 
 impl ParsedArgs {
     /// Wrap an already-typed result, as produced by [`CliParser::parse_typed`]
+    ///
+    /// The result holds no global option value.
     pub fn new(values: HashMap<String, ParsedValue>) -> Self {
-        Self(values)
+        Self {
+            values,
+            globals: HashMap::new(),
+        }
+    }
+
+    /// Attach the global option values of the line
+    pub(crate) fn with_globals(mut self, globals: HashMap<String, String>) -> Self {
+        self.globals = globals;
+        self
     }
 
     /// Build a scalar-only `ParsedArgs` from a plain `HashMap<String, String>`
@@ -244,7 +266,7 @@ impl ParsedArgs {
     /// kept. This constructor is for calling a handler directly with
     /// known string values, typically in tests.
     pub fn from_scalars(values: HashMap<String, String>) -> Self {
-        Self(
+        Self::new(
             values
                 .into_iter()
                 .map(|(k, v)| (k, ParsedValue::Scalar(v)))
@@ -259,7 +281,7 @@ impl ParsedArgs {
     /// `HashMap::get`'s silent-on-absence semantics rather than
     /// distinguishing "wrong kind" from "missing".
     pub fn get_scalar(&self, name: &str) -> Option<&str> {
-        match self.0.get(name) {
+        match self.values.get(name) {
             Some(ParsedValue::Scalar(s)) => Some(s.as_str()),
             _ => None,
         }
@@ -271,15 +293,41 @@ impl ParsedArgs {
     /// but holds a [`ParsedValue::Scalar`] value — same silent-on-absence
     /// contract as [`Self::get_scalar`].
     pub fn get_repeated(&self, name: &str) -> Option<&[OptionOccurrence]> {
-        match self.0.get(name) {
+        match self.values.get(name) {
             Some(ParsedValue::Repeated(occurrences)) => Some(occurrences.as_slice()),
             _ => None,
         }
     }
 
+    /// Get the value of a global option by name
+    ///
+    /// Global options are declared in `global_options` and apply to every
+    /// command. The value is the one given on the line, or set when the
+    /// REPL was launched, or else the option's default. Returns `None`
+    /// when the option was given nowhere and has no default, or when no
+    /// global option of that name exists.
+    ///
+    /// The application commits to let this value prevail over any
+    /// command-level setting on the same subject: the framework cannot
+    /// tell that a command's `--detail` overlaps a global `--verbose`.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use dynamic_cli::parser::ParsedArgs;
+    ///
+    /// // Built by hand, a `ParsedArgs` holds no global value.
+    /// let args = ParsedArgs::default();
+    /// assert_eq!(args.get_global("verbose"), None);
+    /// ```
+    pub fn get_global(&self, name: &str) -> Option<&str> {
+        self.globals.get(name).map(String::as_str)
+    }
+
     /// Collapse back down to a scalar-only `HashMap<String, String>`
     ///
-    /// Every [`ParsedValue::Scalar`] entry is kept as-is; any
+    /// Global option values are not included. Every
+    /// [`ParsedValue::Scalar`] entry is kept as-is; any
     /// [`ParsedValue::Repeated`] entry is silently dropped, for the same
     /// reason as [`Self::from_scalars`]: nothing on the scalar side
     /// consumes repeatable options yet. Used at the boundary of subsystems
@@ -288,7 +336,7 @@ impl ParsedArgs {
     /// (`WasmHandler`, in `plugin::wasm`), which serializes arguments
     /// as flat `HashMap<String, String>` to the guest.
     pub fn to_scalar_map(&self) -> HashMap<String, String> {
-        self.0
+        self.values
             .iter()
             .filter_map(|(k, v)| match v {
                 ParsedValue::Scalar(s) => Some((k.clone(), s.clone())),
