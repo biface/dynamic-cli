@@ -236,8 +236,12 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    /// Look an option up by flag: the current command's options first,
-    /// then the global options
+    /// Look an option up by flag, among the current command's options and
+    /// the global options
+    ///
+    /// The validator rejects a command option that reuses a flag of a
+    /// global option, so at most one of the two lookups can match: the
+    /// order below carries no precedence.
     pub(crate) fn find_option(&self, flag: Flag<'_>) -> Option<FoundOption<'a>> {
         let matches = |option: &&OptionDefinition| match flag {
             Flag::Long(name) => option.long.as_deref() == Some(name),

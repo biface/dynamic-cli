@@ -48,6 +48,9 @@ use std::collections::{HashMap, HashSet};
 /// - Valid argument types
 /// - Consistent validation rules
 /// - Option/argument naming conflicts
+/// - Global options: unique names and flags, never repeatable, and no
+///   command option reusing the name, long or short flag of a global
+///   option
 /// - Command names and aliases starting with `:`, which is reserved for
 ///   REPL directives
 /// - REPL directive overrides (see [`crate::config::directive`]): each
@@ -153,9 +156,77 @@ pub fn validate_config(config: &CommandsConfig) -> Result<()> {
 
     // Validate global options
     validate_options(&config.global_options, "global_options")?;
+    validate_option_flags(&config.global_options, "global_options")?;
+    validate_global_options(config)?;
 
     // Validate REPL directive overrides
     validate_directives(&config.directives)?;
+
+    Ok(())
+}
+
+/// Check the rules specific to global options
+///
+/// A global option applies to every command and cannot be overridden
+/// inside one, so:
+/// 1. it cannot be repeatable (one value per line, passed to every
+///    command);
+/// 2. no command option may reuse its name, long flag or short flag.
+///
+/// Uniqueness of names and flags among the global options themselves is
+/// checked by `validate_options()` and `validate_option_flags()`.
+fn validate_global_options(config: &CommandsConfig) -> Result<()> {
+    // DD-034 (#105): global options are scalar in this version
+    for (idx, global) in config.global_options.iter().enumerate() {
+        if global.repeatable {
+            return Err(ConfigError::InvalidSchema {
+                reason: format!("Global option '{}' cannot be repeatable", global.name),
+                path: Some(format!("global_options[{}].repeatable", idx)),
+                suggestion: Some(
+                    "Remove `repeatable: true`, or declare the option on each command \
+                     that needs it."
+                        .to_string(),
+                ),
+            }
+            .into());
+        }
+    }
+
+    // DD-034 (#105): a global value cannot be masked by a command option
+    for (cmd_idx, command) in config.commands.iter().enumerate() {
+        for (opt_idx, option) in command.options.iter().enumerate() {
+            for global in &config.global_options {
+                let clash = if option.name == global.name {
+                    Some(format!("name '{}'", option.name))
+                } else if option.long.is_some() && option.long == global.long {
+                    Some(format!("long flag '--{}'", option.long.as_deref().unwrap()))
+                } else if option.short.is_some() && option.short == global.short {
+                    Some(format!(
+                        "short flag '-{}'",
+                        option.short.as_deref().unwrap()
+                    ))
+                } else {
+                    None
+                };
+
+                if let Some(clash) = clash {
+                    return Err(ConfigError::InvalidSchema {
+                        reason: format!(
+                            "Option '{}' of command '{}' reuses the {} of global option '{}'",
+                            option.name, command.name, clash, global.name
+                        ),
+                        path: Some(format!("commands[{}].options[{}]", cmd_idx, opt_idx)),
+                        suggestion: Some(format!(
+                            "Rename the option of '{}', or remove it and rely on the \
+                             global option '{}'.",
+                            command.name, global.name
+                        )),
+                    }
+                    .into());
+                }
+            }
+        }
+    }
 
     Ok(())
 }
@@ -1406,6 +1477,149 @@ mod tests {
             })) => (reason, path),
             other => panic!("Expected InvalidSchema error, got {:?}", other),
         }
+    }
+
+    // ── Global options (DD-034, #108) ────────────────────────────────────────
+
+    fn flag_option(name: &str, short: Option<&str>, long: Option<&str>) -> OptionDefinition {
+        OptionDefinition {
+            name: name.to_string(),
+            short: short.map(str::to_string),
+            long: long.map(str::to_string),
+            option_type: ArgumentType::Bool,
+            required: false,
+            default: None,
+            description: "Flag".to_string(),
+            choices: vec![],
+            repeatable: false,
+            option_parameters: HashMap::new(),
+        }
+    }
+
+    fn config_with_globals(
+        globals: Vec<OptionDefinition>,
+        command_options: Vec<OptionDefinition>,
+    ) -> CommandsConfig {
+        let mut config = CommandsConfig::minimal();
+        config.global_options = globals;
+        config.commands = vec![CommandDefinition {
+            name: "run".to_string(),
+            aliases: vec![],
+            description: "Run".to_string(),
+            required: false,
+            arguments: vec![],
+            options: command_options,
+            implementation: "run_handler".to_string(),
+            continue_on_failure: false,
+            requires_success: false,
+        }];
+        config
+    }
+
+    #[test]
+    fn test_validate_global_options_valid() {
+        let config = config_with_globals(
+            vec![flag_option("verbose", Some("v"), Some("verbose"))],
+            vec![flag_option("force", Some("f"), Some("force"))],
+        );
+        assert!(validate_config(&config).is_ok());
+    }
+
+    #[test]
+    fn test_validate_global_options_duplicate_short_flag() {
+        let config = config_with_globals(
+            vec![
+                flag_option("verbose", Some("v"), Some("verbose")),
+                flag_option("version", Some("v"), Some("version")),
+            ],
+            vec![],
+        );
+        let (reason, path) = invalid_schema(validate_config(&config));
+        assert!(reason.contains("'-v'"), "{}", reason);
+        assert_eq!(path.as_deref(), Some("global_options.options"));
+    }
+
+    #[test]
+    fn test_validate_global_options_duplicate_long_flag() {
+        let config = config_with_globals(
+            vec![
+                flag_option("verbose", None, Some("verbose")),
+                flag_option("chatty", None, Some("verbose")),
+            ],
+            vec![],
+        );
+        let (reason, _) = invalid_schema(validate_config(&config));
+        assert!(reason.contains("'--verbose'"), "{}", reason);
+    }
+
+    #[test]
+    fn test_validate_global_options_duplicate_name() {
+        let config = config_with_globals(
+            vec![
+                flag_option("verbose", Some("v"), None),
+                flag_option("verbose", Some("V"), None),
+            ],
+            vec![],
+        );
+        let (reason, _) = invalid_schema(validate_config(&config));
+        assert!(reason.contains("Duplicate option name"), "{}", reason);
+    }
+
+    #[test]
+    fn test_validate_global_options_repeatable_rejected() {
+        let mut global = flag_option("output", None, Some("output"));
+        global.option_type = ArgumentType::String;
+        global.repeatable = true;
+        global.choices = vec!["csv".to_string()];
+        global.option_parameters = HashMap::from([("csv".to_string(), vec![])]);
+
+        let config = config_with_globals(vec![global], vec![]);
+        let (reason, path) = invalid_schema(validate_config(&config));
+        assert!(reason.contains("cannot be repeatable"), "{}", reason);
+        assert_eq!(path.as_deref(), Some("global_options[0].repeatable"));
+    }
+
+    #[test]
+    fn test_validate_command_option_reusing_global_name() {
+        let config = config_with_globals(
+            vec![flag_option("verbose", Some("v"), Some("verbose"))],
+            vec![flag_option("verbose", Some("d"), Some("detail"))],
+        );
+        let (reason, path) = invalid_schema(validate_config(&config));
+        assert!(reason.contains("name 'verbose'"), "{}", reason);
+        assert_eq!(path.as_deref(), Some("commands[0].options[0]"));
+    }
+
+    #[test]
+    fn test_validate_command_option_reusing_global_long_flag() {
+        let config = config_with_globals(
+            vec![flag_option("verbose", Some("v"), Some("verbose"))],
+            vec![flag_option("detail", Some("d"), Some("verbose"))],
+        );
+        let (reason, _) = invalid_schema(validate_config(&config));
+        assert!(reason.contains("long flag '--verbose'"), "{}", reason);
+        assert!(reason.contains("command 'run'"), "{}", reason);
+    }
+
+    #[test]
+    fn test_validate_command_option_reusing_global_short_flag() {
+        let config = config_with_globals(
+            vec![flag_option("verbose", Some("v"), Some("verbose"))],
+            vec![flag_option("version", Some("v"), Some("version"))],
+        );
+        let (reason, _) = invalid_schema(validate_config(&config));
+        assert!(reason.contains("short flag '-v'"), "{}", reason);
+    }
+
+    #[test]
+    fn test_validate_options_without_short_or_long_do_not_clash_on_none() {
+        // A global with no short flag and a command option with no short
+        // flag share `None`, which is not a collision.
+        let config = config_with_globals(
+            vec![flag_option("verbose", None, Some("verbose"))],
+            vec![flag_option("force", None, Some("force"))],
+        );
+        assert!(validate_config(&config).is_ok());
     }
 
     #[test]
