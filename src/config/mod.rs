@@ -88,6 +88,9 @@ pub mod loader;
 pub mod schema;
 pub mod validator;
 
+// Internal walk of the abstract command structure, not part of the API.
+pub(crate) mod walk;
+
 // Re-export commonly used types and functions for convenience
 #[allow(unused_imports)]
 pub use schema::{

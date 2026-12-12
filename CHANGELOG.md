@@ -37,6 +37,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chain and stops at the first failing step. See `CONTRIBUTING.md`.
 - **Packaging**: `.run/` and `.codecov.yml` are no longer included in
   the published crate.
+- **Internal walk of the command structure**
+  ([#107](https://github.com/biface/dcli/issues/107)): a crate-private
+  module resolves words to a command, argument, option, global option,
+  discriminant or sub-parameter of the configuration, and lists what may
+  follow. Groundwork for item help; no public API change. Tests check it
+  against the parser on every example configuration.
 
 ### Ideas for Future Releases
 - Configuration versioning and migration tools
