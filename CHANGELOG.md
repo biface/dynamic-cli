@@ -70,6 +70,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   list now fails with `ParseError::InvalidChoice`, in CLI, scripts and
   REPL. A command line that relied on an undeclared value has to use one
   of the declared choices, or the configuration has to list it.
+- **Help columns measured in characters**
+  ([#110](https://github.com/biface/dcli/issues/110)): the default help
+  sized its columns in bytes while padding in characters, so a non-ASCII
+  command, argument or option name widened the gap before the next
+  column by its extra bytes. Every section (commands, arguments, options,
+  global options, directives) now measures widths in characters.
 
 ### Changed — Breaking
 
