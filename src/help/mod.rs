@@ -40,7 +40,9 @@
 //! ```
 
 use crate::config::directive::{DirectiveDefinition, DIRECTIVE_PREFIX};
-use crate::config::schema::{ArgumentType, CommandDefinition, CommandsConfig};
+use crate::config::schema::{
+    ArgumentType, CommandDefinition, CommandsConfig, OptionDefinition, ValidationRule,
+};
 use colored::Colorize;
 
 // ============================================================================
@@ -206,6 +208,9 @@ impl DefaultHelpFormatter {
     }
 
     /// Format the ARGUMENTS section of a command.
+    ///
+    /// Each line ends with a summary of the argument's validation rules,
+    /// e.g. `[>= 0]` or `[ext: yaml|yml] [must exist]`.
     fn format_arguments(cmd: &CommandDefinition) -> String {
         if cmd.arguments.is_empty() {
             return String::new();
@@ -225,50 +230,94 @@ impl DefaultHelpFormatter {
             let req = if arg.required { "required" } else { "optional" };
             let label = format!("({}, {req})", Self::type_label(arg.arg_type));
             out.push_str(&format!(
-                "    {}  {}  {}\n",
+                "    {}  {}  {}{}\n",
                 Self::pad(&arg.name, col_width).green(),
                 label.dimmed(),
-                arg.description
+                arg.description,
+                Self::validation_summary(&arg.validation).dimmed()
             ));
         }
         out
     }
 
-    /// Format the OPTIONS section of a command.
-    fn format_options(cmd: &CommandDefinition) -> String {
-        if cmd.options.is_empty() {
+    /// Summarise validation rules as bracketed notes, each preceded by a
+    /// space: `[>= 0]`, `[<= 100]`, `[0..=100]`, `[ext: yaml|yml]`,
+    /// `[must exist]`.
+    ///
+    /// Rules that check nothing (`must_exist: false`, a range without
+    /// bounds, an empty extension list) are left out. Empty when no rule
+    /// remains.
+    fn validation_summary(rules: &[ValidationRule]) -> String {
+        rules
+            .iter()
+            .filter_map(|rule| match rule {
+                ValidationRule::MustExist { must_exist: true } => Some("must exist".to_string()),
+                ValidationRule::MustExist { must_exist: false } => None,
+                ValidationRule::Extensions { extensions } if extensions.is_empty() => None,
+                ValidationRule::Extensions { extensions } => {
+                    Some(format!("ext: {}", extensions.join("|")))
+                }
+                ValidationRule::Range { min, max } => match (min, max) {
+                    (Some(min), Some(max)) => Some(format!("{min}..={max}")),
+                    (Some(min), None) => Some(format!(">= {min}")),
+                    (None, Some(max)) => Some(format!("<= {max}")),
+                    (None, None) => None,
+                },
+            })
+            .map(|note| format!(" [{note}]"))
+            .collect()
+    }
+
+    /// Build the flag string of an option: long form first, then short
+    /// form (`--verbose, -v`), or the name when it has neither.
+    fn option_flags(opt: &OptionDefinition) -> String {
+        let long = opt.long.as_deref().map(|l| format!("--{l}"));
+        let short = opt.short.as_deref().map(|s| format!("-{s}"));
+        match (long, short) {
+            (Some(long), Some(short)) => format!("{long}, {short}"),
+            (Some(flag), None) | (None, Some(flag)) => flag,
+            (None, None) => opt.name.clone(),
+        }
+    }
+
+    /// Build the label after an option's flags: markers in parentheses,
+    /// then the allowed values.
+    ///
+    /// A scalar option shows its type, `(string)`; a repeatable option
+    /// shows `(repeatable)` instead, since its occurrences are typed by
+    /// their sub-parameters. `required` is added to mandatory options.
+    /// `choices` follow in braces: the allowed values of a scalar option,
+    /// the discriminants of a repeatable one (their keys are left to the
+    /// item help).
+    fn option_label(opt: &OptionDefinition) -> String {
+        let kind = if opt.repeatable {
+            "repeatable"
+        } else {
+            Self::type_label(opt.option_type)
+        };
+        let mut label = if opt.required {
+            format!("({kind}, required)")
+        } else {
+            format!("({kind})")
+        };
+        if !opt.choices.is_empty() {
+            label.push_str(&format!(" {{{}}}", opt.choices.join("|")));
+        }
+        label
+    }
+
+    /// Format a section of options under `title` (`OPTIONS:`,
+    /// `GLOBAL OPTIONS:`). Empty when `options` is empty.
+    fn format_option_section(title: &str, options: &[OptionDefinition]) -> String {
+        if options.is_empty() {
             return String::new();
         }
 
-        // Build the flag string for each option, e.g. "-v, --verbose".
-        let flags: Vec<String> = cmd
-            .options
-            .iter()
-            .map(|opt| {
-                let short = opt
-                    .short
-                    .as_deref()
-                    .map(|s| format!("-{s}"))
-                    .unwrap_or_default();
-                let long = opt
-                    .long
-                    .as_deref()
-                    .map(|l| format!("--{l}"))
-                    .unwrap_or_default();
-                match (short.is_empty(), long.is_empty()) {
-                    (false, false) => format!("{short}, {long}"),
-                    (false, true) => short,
-                    (true, false) => long,
-                    (true, true) => opt.name.clone(),
-                }
-            })
-            .collect();
-
+        let flags: Vec<String> = options.iter().map(Self::option_flags).collect();
         let col_width = flags.iter().map(|f| f.len()).max().unwrap_or(0) + 4;
 
-        let mut out = format!("\n{}\n", "OPTIONS:".bold());
-        for (opt, flag) in cmd.options.iter().zip(flags.iter()) {
-            let type_label = format!("({})", Self::type_label(opt.option_type));
+        let mut out = format!("\n{}\n", title.bold());
+        for (opt, flag) in options.iter().zip(flags.iter()) {
             let default_note = opt
                 .default
                 .as_deref()
@@ -277,7 +326,7 @@ impl DefaultHelpFormatter {
             out.push_str(&format!(
                 "    {}  {}  {}{}\n",
                 Self::pad(flag, col_width).yellow(),
-                type_label.dimmed(),
+                Self::option_label(opt).dimmed(),
                 opt.description,
                 default_note.dimmed()
             ));
@@ -298,12 +347,13 @@ impl DefaultHelpFormatter {
     }
 
     /// Build the inline usage of a command after its name (e.g.
-    /// `<input> [output] [options]`).
+    /// `<input> [output] [options] [global options]`).
     ///
+    /// `[global options]` is added when the application declares any.
     /// Tokens are joined by single spaces, without leading or trailing
     /// space; the result is empty for a command with neither arguments nor
-    /// options.
-    fn usage_args(cmd: &CommandDefinition) -> String {
+    /// options, in an application without global options.
+    fn usage_args(cmd: &CommandDefinition, has_global_options: bool) -> String {
         let mut tokens: Vec<String> = cmd
             .arguments
             .iter()
@@ -320,6 +370,10 @@ impl DefaultHelpFormatter {
             tokens.push("[options]".to_string());
         }
 
+        if has_global_options {
+            tokens.push("[global options]".to_string());
+        }
+
         tokens.join(" ")
     }
 }
@@ -333,12 +387,18 @@ impl HelpFormatter for DefaultHelpFormatter {
     /// myapp 1.0.0
     ///
     /// USAGE:
-    ///     <command> [arguments] [options]
+    ///     <command> [arguments] [options] [global options]
     ///
     /// COMMANDS:
     ///     hello      Say hello to someone
     ///     process    Process data files
+    ///
+    /// GLOBAL OPTIONS:
+    ///     --verbose, -v      (bool)  Report more detail
     /// ```
+    ///
+    /// `[global options]` and the GLOBAL OPTIONS section only appear when
+    /// the configuration declares global options.
     ///
     /// The output is the same in CLI and REPL mode. How to ask for the help
     /// of one command differs between them, so the interface appends that
@@ -356,8 +416,13 @@ impl HelpFormatter for DefaultHelpFormatter {
         // USAGE
         out.push('\n');
         out.push_str(&format!("{}\n", "USAGE:".bold()));
+        let globals = if config.global_options.is_empty() {
+            ""
+        } else {
+            " [global options]"
+        };
         out.push_str(&format!(
-            "    {} [arguments] [options]\n",
+            "    {} [arguments] [options]{globals}\n",
             "<command>".green()
         ));
 
@@ -383,6 +448,12 @@ impl HelpFormatter for DefaultHelpFormatter {
             }
         }
 
+        // GLOBAL OPTIONS (omitted when there are none)
+        out.push_str(&Self::format_option_section(
+            "GLOBAL OPTIONS:",
+            &config.global_options,
+        ));
+
         out
     }
 
@@ -391,20 +462,32 @@ impl HelpFormatter for DefaultHelpFormatter {
     /// # Output structure
     ///
     /// ```text
-    /// hello — Say hello to someone
+    /// add — Add a task
     ///
     /// USAGE:
-    ///     hello <name> [options]
+    ///     add <title> [options] [global options]
     ///
     /// ARGUMENTS:
-    ///     name    (string, required)  Name to greet
+    ///     title      (string, required)  Task title
     ///
     /// OPTIONS:
-    ///     -l, --loud    (bool)  Use uppercase
+    ///     --priority, -p      (string) {low|medium|high}  Task priority [default: medium]
+    ///     --notify            (repeatable) {email|webhook}  Notify on completion
+    ///
+    /// GLOBAL OPTIONS:
+    ///     --verbose, -v      (bool)  Report more detail
     ///
     /// ALIASES:
-    ///     hi
+    ///     new
     /// ```
+    ///
+    /// - Options show their flags long form first, their type (or
+    ///   `repeatable`), `required` when mandatory, then their choices; a
+    ///   repeatable option lists its discriminants, not their keys.
+    /// - Arguments end with a summary of their validation rules, e.g.
+    ///   `[>= 0]`, `[ext: yaml|yml]`, `[must exist]`.
+    /// - The application's global options follow the command's own.
+    /// - Empty sections are omitted.
     ///
     /// If the command is not found, returns a message listing available commands.
     fn format_command(&self, config: &CommandsConfig, command: &str) -> String {
@@ -437,16 +520,21 @@ impl HelpFormatter for DefaultHelpFormatter {
         out.push('\n');
         out.push_str(&format!("{}\n", "USAGE:".bold()));
         out.push_str(&format!("    {}", cmd.name.green()));
-        let usage = Self::usage_args(cmd);
+        let usage = Self::usage_args(cmd, !config.global_options.is_empty());
         if !usage.is_empty() {
             out.push(' ');
             out.push_str(&usage);
         }
         out.push('\n');
 
-        // ARGUMENTS, OPTIONS, ALIASES (empty sections are omitted)
+        // ARGUMENTS, OPTIONS, GLOBAL OPTIONS, ALIASES (empty sections are
+        // omitted)
         out.push_str(&Self::format_arguments(cmd));
-        out.push_str(&Self::format_options(cmd));
+        out.push_str(&Self::format_option_section("OPTIONS:", &cmd.options));
+        out.push_str(&Self::format_option_section(
+            "GLOBAL OPTIONS:",
+            &config.global_options,
+        ));
         out.push_str(&Self::format_aliases(cmd));
 
         out
@@ -958,6 +1046,337 @@ mod tests {
 
         config.commands[0].options.clear();
         assert_eq!(usage_line(&config, "hello"), "    hello <name>");
+    }
+
+    // -----------------------------------------------------------------------
+    // Option lines — flags, markers, choices
+    // -----------------------------------------------------------------------
+
+    /// Scalar string option with neither choices nor default.
+    fn option(name: &str, long: Option<&str>, short: Option<&str>) -> OptionDefinition {
+        OptionDefinition {
+            name: name.to_string(),
+            short: short.map(str::to_string),
+            long: long.map(str::to_string),
+            option_type: ArgumentType::String,
+            required: false,
+            default: None,
+            description: format!("{name} description"),
+            choices: vec![],
+            repeatable: false,
+            option_parameters: HashMap::new(),
+        }
+    }
+
+    /// Repeatable option with discriminants `email` (key `to`) and
+    /// `webhook` (keys `url`, `token`).
+    fn repeatable_option() -> OptionDefinition {
+        let param = |name: &str| ArgumentDefinition {
+            name: name.to_string(),
+            arg_type: ArgumentType::String,
+            required: true,
+            description: format!("{name} key"),
+            validation: vec![],
+            secure: false,
+        };
+        let mut opt = option("notify", Some("notify"), None);
+        opt.repeatable = true;
+        opt.choices = vec!["email".to_string(), "webhook".to_string()];
+        opt.option_parameters = HashMap::from([
+            ("email".to_string(), vec![param("to")]),
+            ("webhook".to_string(), vec![param("url"), param("token")]),
+        ]);
+        opt
+    }
+
+    /// The line of `section` (e.g. `"OPTIONS:"`) that contains `needle`.
+    fn section_line(out: &str, section: &str, needle: &str) -> String {
+        out.lines()
+            .skip_while(|line| *line != section)
+            .skip(1)
+            .take_while(|line| !line.is_empty())
+            .find(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("no '{needle}' under {section}: {out}"))
+            .to_string()
+    }
+
+    #[test]
+    fn test_option_flags_long_form_first() {
+        no_color();
+        let out = make_formatter().format_command(&make_config(), "hello");
+        assert!(
+            out.contains("    --loud, -l      (bool)  Use uppercase\n"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn test_option_flags_single_form_or_name() {
+        assert_eq!(
+            DefaultHelpFormatter::option_flags(&option("o", Some("output"), None)),
+            "--output"
+        );
+        assert_eq!(
+            DefaultHelpFormatter::option_flags(&option("o", None, Some("o"))),
+            "-o"
+        );
+        assert_eq!(
+            DefaultHelpFormatter::option_flags(&option("raw", None, None)),
+            "raw"
+        );
+    }
+
+    #[test]
+    fn test_option_label_required_marker() {
+        let mut opt = option("level", Some("level"), None);
+        assert_eq!(DefaultHelpFormatter::option_label(&opt), "(string)");
+        opt.required = true;
+        assert_eq!(
+            DefaultHelpFormatter::option_label(&opt),
+            "(string, required)"
+        );
+    }
+
+    #[test]
+    fn test_option_label_inline_choices() {
+        let mut opt = option("priority", Some("priority"), Some("p"));
+        opt.choices = vec!["low".to_string(), "medium".to_string(), "high".to_string()];
+        assert_eq!(
+            DefaultHelpFormatter::option_label(&opt),
+            "(string) {low|medium|high}"
+        );
+    }
+
+    #[test]
+    fn test_option_label_repeatable_lists_discriminants() {
+        let mut opt = repeatable_option();
+        assert_eq!(
+            DefaultHelpFormatter::option_label(&opt),
+            "(repeatable) {email|webhook}"
+        );
+        opt.required = true;
+        assert_eq!(
+            DefaultHelpFormatter::option_label(&opt),
+            "(repeatable, required) {email|webhook}"
+        );
+    }
+
+    #[test]
+    fn test_format_command_repeatable_option_without_keys() {
+        no_color();
+        let mut config = make_config();
+        config.commands[0].options.push(repeatable_option());
+        let out = make_formatter().format_command(&config, "hello");
+
+        let line = section_line(&out, "OPTIONS:", "--notify");
+        assert!(line.contains("(repeatable) {email|webhook}"), "{line}");
+        for key in ["to key", "url key", "token key", "to=", "url=", "token="] {
+            assert!(!out.contains(key), "key '{key}' must not be listed: {out}");
+        }
+    }
+
+    #[test]
+    fn test_format_command_option_line_layout() {
+        no_color();
+        let mut config = make_config();
+        let mut opt = option("priority", Some("priority"), Some("p"));
+        opt.choices = vec!["low".to_string(), "high".to_string()];
+        opt.default = Some("low".to_string());
+        config.commands[0].options = vec![opt];
+        let out = make_formatter().format_command(&config, "hello");
+
+        assert!(
+            out.contains(
+                "    --priority, -p      (string) {low|high}  priority description [default: low]\n"
+            ),
+            "{out}"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Argument lines — validation summary
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_validation_summary_each_rule() {
+        let summary = |rules: Vec<ValidationRule>| DefaultHelpFormatter::validation_summary(&rules);
+
+        assert_eq!(summary(vec![]), "");
+        assert_eq!(
+            summary(vec![ValidationRule::MustExist { must_exist: true }]),
+            " [must exist]"
+        );
+        assert_eq!(
+            summary(vec![ValidationRule::Extensions {
+                extensions: vec!["yaml".to_string(), "yml".to_string()]
+            }]),
+            " [ext: yaml|yml]"
+        );
+        assert_eq!(
+            summary(vec![ValidationRule::Range {
+                min: Some(0.0),
+                max: Some(100.0)
+            }]),
+            " [0..=100]"
+        );
+        assert_eq!(
+            summary(vec![ValidationRule::Range {
+                min: Some(-1.5),
+                max: None
+            }]),
+            " [>= -1.5]"
+        );
+        assert_eq!(
+            summary(vec![ValidationRule::Range {
+                min: None,
+                max: Some(10.0)
+            }]),
+            " [<= 10]"
+        );
+    }
+
+    #[test]
+    fn test_validation_summary_skips_rules_that_check_nothing() {
+        let rules = vec![
+            ValidationRule::MustExist { must_exist: false },
+            ValidationRule::Extensions { extensions: vec![] },
+            ValidationRule::Range {
+                min: None,
+                max: None,
+            },
+        ];
+        assert_eq!(DefaultHelpFormatter::validation_summary(&rules), "");
+    }
+
+    #[test]
+    fn test_format_command_argument_validation_on_line() {
+        no_color();
+        let mut config = make_config();
+        config.commands[0].arguments[0].arg_type = ArgumentType::Path;
+        config.commands[0].arguments[0].validation = vec![
+            ValidationRule::Extensions {
+                extensions: vec!["yaml".to_string()],
+            },
+            ValidationRule::MustExist { must_exist: true },
+        ];
+        let out = make_formatter().format_command(&config, "hello");
+
+        assert!(
+            out.contains("(path, required)  Name to greet [ext: yaml] [must exist]\n"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn test_format_command_argument_without_validation_unchanged() {
+        no_color();
+        let out = make_formatter().format_command(&make_config(), "hello");
+        assert!(
+            out.contains("    name      (string, required)  Name to greet\n"),
+            "{out}"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Global options
+    // -----------------------------------------------------------------------
+
+    /// `make_config()` with a `--verbose, -v` flag and a required
+    /// `--level {strict|relaxed}` as global options.
+    fn config_with_globals() -> CommandsConfig {
+        let mut verbose = option("verbose", Some("verbose"), Some("v"));
+        verbose.option_type = ArgumentType::Bool;
+        let mut level = option("level", Some("level"), None);
+        level.required = true;
+        level.choices = vec!["strict".to_string(), "relaxed".to_string()];
+
+        let mut config = make_config();
+        config.global_options = vec![verbose, level];
+        config
+    }
+
+    #[test]
+    fn test_format_app_global_options_section() {
+        no_color();
+        let out = make_formatter().format_app(&config_with_globals());
+
+        assert!(
+            out.contains("\n    <command> [arguments] [options] [global options]\n"),
+            "{out}"
+        );
+        let verbose = section_line(&out, "GLOBAL OPTIONS:", "--verbose");
+        assert_eq!(
+            verbose,
+            "    --verbose, -v      (bool)  verbose description"
+        );
+        let level = section_line(&out, "GLOBAL OPTIONS:", "--level");
+        assert!(
+            level.contains("(string, required) {strict|relaxed}"),
+            "{level}"
+        );
+        // After the command list.
+        assert!(out.find("COMMANDS:") < out.find("GLOBAL OPTIONS:"), "{out}");
+    }
+
+    #[test]
+    fn test_format_command_global_options_section() {
+        no_color();
+        let config = config_with_globals();
+        let out = make_formatter().format_command(&config, "hello");
+
+        let options = out.find("\nOPTIONS:").expect("OPTIONS");
+        let globals = out.find("\nGLOBAL OPTIONS:").expect("GLOBAL OPTIONS");
+        let aliases = out.find("\nALIASES:").expect("ALIASES");
+        assert!(options < globals && globals < aliases, "{out}");
+        section_line(&out, "GLOBAL OPTIONS:", "--verbose, -v");
+
+        assert_eq!(
+            usage_line(&config, "hello"),
+            "    hello <name> [options] [global options]"
+        );
+        assert_eq!(
+            usage_line(&config, "process"),
+            "    process [global options]"
+        );
+    }
+
+    #[test]
+    fn test_global_options_omitted_when_empty() {
+        no_color();
+        let config = make_config();
+        let app = make_formatter().format_app(&config);
+        let cmd = make_formatter().format_command(&config, "hello");
+
+        for out in [&app, &cmd] {
+            assert!(!out.contains("GLOBAL OPTIONS:"), "{out}");
+            assert!(!out.contains("[global options]"), "{out}");
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Acceptance — examples/configs/task_runner.yaml
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_task_runner_add_help() {
+        no_color();
+        let config = crate::config::loader::load_yaml(include_str!(
+            "../../examples/configs/task_runner.yaml"
+        ))
+        .expect("task_runner.yaml");
+        let out = make_formatter().format_command(&config, "add");
+
+        let priority = section_line(&out, "OPTIONS:", "--priority");
+        assert!(
+            priority.contains("(string) {low|medium|high}"),
+            "{priority}"
+        );
+        assert!(priority.ends_with("[default: medium]"), "{priority}");
+
+        let notify = section_line(&out, "OPTIONS:", "--notify");
+        assert!(notify.contains("(repeatable) {email|webhook}"), "{notify}");
+        assert!(!out.contains("Recipient address"), "{out}");
+        assert!(!out.contains("Endpoint URL"), "{out}");
     }
 
     // -----------------------------------------------------------------------
