@@ -22,26 +22,45 @@ use std::sync::OnceLock;
 
 /// Path of the `task_runner` example, built on first use
 ///
-/// The example is built in its own target directory, under the one
-/// Cargo gives integration tests for scratch files. Building it in the
-/// main `target/` would mix its artifacts with the outer build's: under
-/// `cargo llvm-cov`, which passes `--target-dir` on its own command line
-/// but the instrumentation flags through the environment, the nested
-/// build would write instrumented artifacts where IDEs and plain
-/// `cargo test` read theirs. The instrumentation flags still reach the
-/// nested build, so the example's runs count in the coverage report.
+/// The example is built the way the outer build was: in the same target
+/// directory (the parent of `CARGO_TARGET_TMPDIR`, `target/` or
+/// `target/llvm-cov-target/` under `cargo llvm-cov`) and with the same
+/// features. The nested build then reuses every artifact of the outer
+/// one and only adds the example. Built with other features, it would
+/// put a second variant of the crate next to the outer build's, which
+/// IDE test runners can pick up by mistake, and under `cargo llvm-cov`
+/// its runs would not count: the instrumentation flags reach the nested
+/// build through the environment, but its symbols would differ from the
+/// ones in the report.
 fn task_runner() -> &'static Path {
     static BINARY: OnceLock<PathBuf> = OnceLock::new();
     BINARY.get_or_init(|| {
+        let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .parent()
+            .expect("CARGO_TARGET_TMPDIR lies inside the target directory");
         escargot::CargoBuild::new()
             .example("task_runner")
             .manifest_path(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
-            .target_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("launch_modes"))
+            .target_dir(target_dir)
+            .features(enabled_features().join(" "))
             .run()
             .expect("building the task_runner example")
             .path()
             .to_path_buf()
     })
+}
+
+/// Features of this crate enabled for the current test build
+fn enabled_features() -> Vec<&'static str> {
+    [
+        ("wasm-plugins", cfg!(feature = "wasm-plugins")),
+        ("sysinfo-plugin", cfg!(feature = "sysinfo-plugin")),
+        ("env-plugin", cfg!(feature = "env-plugin")),
+        ("config-plugin", cfg!(feature = "config-plugin")),
+    ]
+    .into_iter()
+    .filter_map(|(name, enabled)| enabled.then_some(name))
+    .collect()
 }
 
 /// Outcome of one launch
