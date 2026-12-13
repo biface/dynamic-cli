@@ -1181,7 +1181,10 @@ global_options:
 
         let config = example("task_runner");
         let e = line_err(&config, "list extra");
-        assert_eq!(e.candidates, strings(&["--all", "-a"]));
+        assert_eq!(
+            e.candidates,
+            strings(&["--all", "-a", "--quiet", "-q", "--style"])
+        );
     }
 
     // ------------------------------------------------------------------
@@ -1226,7 +1229,8 @@ global_options:
         let config = example("task_runner");
         let r = line(&config, "list --all");
         assert_eq!(describe(r.position), "option:list/all");
-        assert!(next(&r).is_empty());
+        // No value follows; only the global options are left to offer.
+        assert_eq!(next(&r), strings(&["global:quiet", "global:style"]));
         assert_eq!(
             describe(line(&config, "list -a").position),
             "option:list/all"
@@ -1238,7 +1242,10 @@ global_options:
         let config = example("task_runner");
         let e = line_err(&config, "add x --priorty high");
         assert_eq!(e.index, 2);
-        assert_eq!(e.candidates, strings(&["--priority", "-p", "--notify"]));
+        assert_eq!(
+            e.candidates,
+            strings(&["--priority", "-p", "--notify", "--quiet", "-q", "--style"])
+        );
 
         let e = line_err(&config, "add x -z");
         assert_eq!(e.word, "-z");

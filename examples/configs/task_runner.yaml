@@ -110,4 +110,18 @@ commands:
     options: []
     implementation: "clear_handler"
 
-global_options: []
+global_options:
+  - name: quiet
+    short: q
+    long: quiet
+    option_type: bool
+    required: false
+    description: "Print nothing when add, complete, delete or clear succeeds"
+    choices: []
+  - name: style
+    long: style
+    option_type: string
+    required: false
+    default: "emoji"
+    description: "Priority markers in list: emoji or ascii"
+    choices: [emoji, ascii]
