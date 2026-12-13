@@ -149,7 +149,31 @@
 //! effective names (see
 //! [`HelpFormatter::format_directives`](crate::help::HelpFormatter::format_directives)).
 //! Tab completion after a leading `:` offers the directive names and
-//! aliases. `--help` and `-h` work in the REPL as in CLI mode.
+//! aliases.
+//!
+//! # Help Forms
+//!
+//! The CLI and the REPL do not recognise the same help forms:
+//!
+//! | Form                                  | CLI | REPL                        |
+//! |---------------------------------------|-----|-----------------------------|
+//! | `--help`                              | yes | yes                         |
+//! | `--help <command>`                    | yes | yes                         |
+//! | `--help <command> <item>...`          | yes | yes                         |
+//! | `--help <global option>`              | yes | yes                         |
+//! | `-h`, followed by the same words      | no  | yes                         |
+//! | `<command> --help`, `<command> -h`    | no  | yes, help of the command    |
+//! | `:help [command]`                     | no  | yes                         |
+//!
+//! An item is an argument named as declared, an option by its long or
+//! short flag, then a discriminant of a repeatable option and one of its
+//! keys (`--help add --notify webhook url`). A global option can also
+//! follow a command (`--help run --verbose`).
+//!
+//! In the CLI, [`CliApp::run_cli`](crate::CliApp::run_cli) reads `--help`
+//! only as the first argument. `-h` is reported as an unknown command,
+//! and `<command> --help` or `<command> -h` as an unknown option of the
+//! command.
 //!
 //! # Examples
 //!
