@@ -49,6 +49,7 @@ use crate::config::schema::{
     ValidationRule,
 };
 use crate::config::walk::{resolve_item, Position, Unresolved};
+use crate::parser::globals::display_flag;
 use colored::Colorize;
 
 // ============================================================================
@@ -823,21 +824,12 @@ impl DefaultHelpFormatter {
         out
     }
 
-    /// How an option is named in a path: its long flag, else its short
-    /// flag, else its name
-    fn primary_flag(opt: &OptionDefinition) -> String {
-        match (&opt.long, &opt.short) {
-            (Some(long), _) => format!("--{long}"),
-            (None, Some(short)) => format!("-{short}"),
-            (None, None) => opt.name.clone(),
-        }
-    }
-
-    /// `<command> <flag>`, or the flag alone for a global option
+    /// `<command> <flag>`, or the flag alone for a global option; the
+    /// flag is the long one, else the short one, as the parser shows it
     fn option_path(command: Option<&CommandDefinition>, opt: &OptionDefinition) -> String {
         match command {
-            Some(command) => format!("{} {}", command.name, Self::primary_flag(opt)),
-            None => Self::primary_flag(opt),
+            Some(command) => format!("{} {}", command.name, display_flag(opt)),
+            None => display_flag(opt),
         }
     }
 
@@ -2515,12 +2507,16 @@ mod tests {
     }
 
     #[test]
-    fn test_format_item_option_without_long_flag_uses_short_or_name() {
-        let mut option = opt(cmd(&items(), "add"), "priority").clone();
+    fn test_option_path_uses_the_short_flag_without_a_long_one() {
+        let config = items();
+        let add = cmd(&config, "add");
+        let mut option = opt(add, "priority").clone();
         option.long = None;
-        assert_eq!(DefaultHelpFormatter::primary_flag(&option), "-p");
-        option.short = None;
-        assert_eq!(DefaultHelpFormatter::primary_flag(&option), "priority");
+        assert_eq!(
+            DefaultHelpFormatter::option_path(Some(add), &option),
+            "add -p"
+        );
+        assert_eq!(DefaultHelpFormatter::option_path(None, &option), "-p");
     }
 
     #[test]
