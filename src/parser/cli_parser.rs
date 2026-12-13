@@ -462,11 +462,11 @@ impl<'a> CliParser<'a> {
                     return Err(ParseError::InvalidSyntax {
                         details: format!(
                             "Option --{} is repeatable and does not support --{}=<value>",
-                            option.name, option.name
+                            name, name
                         ),
                         hint: Some(format!(
                             "Usage: --{} <{}> [key=value ...]",
-                            option.name,
+                            name,
                             option.choices.join("|")
                         )),
                     }
@@ -608,20 +608,21 @@ impl<'a> CliParser<'a> {
         index: &mut usize,
         result: &mut HashMap<String, ParsedValue>,
     ) -> Result<()> {
+        let flag = display_flag(option);
+
         // Read the discriminant token.
         *index += 1;
         if *index >= args.len() {
             return Err(ParseError::InvalidSyntax {
-                details: format!("Option --{} requires a discriminant", option.name),
+                details: format!("Option {} requires a discriminant", flag),
                 hint: Some(format!(
-                    "Usage: --{} <{}> [key=value ...]",
-                    option.name,
+                    "Usage: {} <{}> [key=value ...]",
+                    flag,
                     option.choices.join("|")
                 )),
             }
             .into());
         }
-        let flag = display_flag(option);
         let discriminant = args[*index].clone();
         if !option.choices.contains(&discriminant) {
             return Err(ParseError::UnknownDiscriminant {
