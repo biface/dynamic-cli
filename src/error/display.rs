@@ -547,14 +547,14 @@ mod tests {
     #[test]
     fn test_format_parse_missing_option_with_suggestion() {
         let error: DynamicCliError = ParseError::MissingOption {
-            option: "output".to_string(),
+            option: "--output".to_string(),
             command: "export".to_string(),
             suggestion: Some("Run --help export to see required options.".to_string()),
         }
         .into();
 
         let formatted = format_error(&error);
-        assert!(formatted.contains("output"));
+        assert!(formatted.contains("Missing required option: --output"));
         assert!(formatted.contains("Run --help export"));
     }
 

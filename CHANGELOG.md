@@ -70,7 +70,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   end with `[global options]` when there are any. Option flags are
   listed long form first (`--loud, -l`, previously `-l, --loud`).
   `HelpFormatter` is unchanged; only the default rendering differs.
-
 ### Fixed
 
 - **The REPL no longer drops repeatable options**
@@ -119,6 +118,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Migration: read the value with `ParsedArgs::get_global()`. A
   `required: true` global option that was declared but never meant to
   be enforced must become optional.
+- **`ParseError::MissingOption` holds the flag as declared**
+  ([#112](https://github.com/biface/dcli/issues/112)): its `option`
+  field, and the argument of `ParseError::missing_option()`, are now
+  the flag with its dashes (`--output`, `-o`), and the message no
+  longer adds `--`. An option with only a short flag used to be
+  reported as `--o`.
+
+  Migration: code that builds this error, or matches on its `option`
+  field, must use the flag with its dashes instead of the bare name.
 
 ### Maintenance
 
