@@ -535,7 +535,7 @@ mod tests {
         let error: DynamicCliError = ParseError::MissingArgument {
             argument: "file".to_string(),
             command: "process".to_string(),
-            suggestion: Some("Run --help process to see required arguments.".to_string()),
+            suggestion: Some("Run --help process file for this argument.".to_string()),
         }
         .into();
 
@@ -549,13 +549,13 @@ mod tests {
         let error: DynamicCliError = ParseError::MissingOption {
             option: "--output".to_string(),
             command: "export".to_string(),
-            suggestion: Some("Run --help export to see required options.".to_string()),
+            suggestion: Some("Run --help export --output for this option.".to_string()),
         }
         .into();
 
         let formatted = format_error(&error);
         assert!(formatted.contains("Missing required option: --output"));
-        assert!(formatted.contains("Run --help export"));
+        assert!(formatted.contains("Run --help export --output"));
     }
 
     #[test]
@@ -582,7 +582,7 @@ mod tests {
             discriminant: "csv".to_string(),
             key: "compression".to_string(),
             valid_keys: vec!["file".to_string(), "resolution".to_string()],
-            suggestion: Some("Run --help export to see valid keys for --output csv.".to_string()),
+            suggestion: Some("Run --help export --output csv to see the valid keys.".to_string()),
         }
         .into();
 
@@ -601,7 +601,7 @@ mod tests {
             discriminant: "csv".to_string(),
             key: "file".to_string(),
             suggestion: Some(
-                "Run --help export to see required keys for --output csv.".to_string(),
+                "Run --help export --output csv to see the required keys.".to_string(),
             ),
         }
         .into();
@@ -618,7 +618,7 @@ mod tests {
             option: "output".to_string(),
             value: "xml".to_string(),
             valid_choices: vec!["csv".to_string(), "plot".to_string()],
-            suggestion: Some("Run --help export to see valid --output kinds.".to_string()),
+            suggestion: Some("Run --help export --output to see the valid kinds.".to_string()),
         }
         .into();
 

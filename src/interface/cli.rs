@@ -1770,6 +1770,16 @@ commands:
         }
     }
 
+    /// The words of `Run --help <words> to see ...` / `... for this ...`
+    fn hint_words(hint: &str) -> Vec<&str> {
+        let rest = hint.strip_prefix("Run --help ").expect("hint form");
+        let end = rest
+            .find(" to see ")
+            .or_else(|| rest.find(" for this "))
+            .expect("hint form");
+        rest[..end].split_whitespace().collect()
+    }
+
     /// Error of a command line, through the CLI and through the REPL
     /// parser, which must agree
     fn errors_of(line: &str) -> DynamicCliError {
@@ -1791,6 +1801,83 @@ commands:
     }
 
     #[test]
+    fn test_item_hints_in_cli_and_repl() {
+        use crate::help::{render_help_path, DefaultHelpFormatter, HelpFormatter, HelpTarget};
+
+        colored::control::set_override(false);
+        let config = hints_config();
+        let export = &config.commands[0];
+        let tag = &config.commands[1];
+        let target_opt = &export.options[0];
+        let output = &export.options[1];
+
+        let cases = [
+            (
+                "export --to a",
+                "Run --help export file for this argument.",
+                HelpTarget::Argument {
+                    command: export,
+                    argument: &export.arguments[0],
+                },
+            ),
+            (
+                "export f",
+                "Run --help export --to for this option.",
+                HelpTarget::Option {
+                    command: export,
+                    option: target_opt,
+                },
+            ),
+            (
+                "tag",
+                "Run --help tag -x for this option.",
+                HelpTarget::Option {
+                    command: tag,
+                    option: &tag.options[0],
+                },
+            ),
+            (
+                "export f --to a --out xml",
+                "Run --help export --out to see the valid kinds.",
+                HelpTarget::Option {
+                    command: export,
+                    option: output,
+                },
+            ),
+            (
+                "export f --to a --out csv sep=;",
+                "Run --help export --out csv to see the valid keys.",
+                HelpTarget::Discriminant {
+                    command: Some(export),
+                    option: output,
+                    discriminant: "csv",
+                },
+            ),
+            (
+                "export f --to a --out csv",
+                "Run --help export --out csv to see the required keys.",
+                HelpTarget::Discriminant {
+                    command: Some(export),
+                    option: output,
+                    discriminant: "csv",
+                },
+            ),
+        ];
+
+        let formatter = DefaultHelpFormatter::new();
+        for (line, expected_hint, target) in cases {
+            let hint = hint_of(&errors_of(line));
+            assert_eq!(hint, expected_hint, "line: {line}");
+            // The suggested command prints the intended help.
+            assert_eq!(
+                render_help_path(&formatter, &config, &hint_words(&hint)),
+                formatter.format_item(&config, &target),
+                "line: {line}"
+            );
+        }
+    }
+
+    #[test]
     fn test_missing_option_displays_the_flag_as_declared() {
         assert_eq!(
             errors_of("export f").to_string(),
@@ -1800,5 +1887,22 @@ commands:
             errors_of("tag").to_string(),
             "Missing required option: -x for command 'tag'"
         );
+    }
+
+    #[test]
+    fn test_too_many_arguments_hint_stays_at_command_level() {
+        let config = hints_config();
+        let error = CliInterface::new(hints_registry(&config), Box::new(TestContext::default()))
+            .run(vec!["tag".into(), "-x".into(), "a".into(), "extra".into()])
+            .unwrap_err();
+        match error {
+            DynamicCliError::Parse(ParseError::TooManyArguments { suggestion, .. }) => {
+                assert_eq!(
+                    suggestion.as_deref(),
+                    Some("Run --help tag for the expected usage.")
+                );
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
     }
 }
