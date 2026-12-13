@@ -13,9 +13,13 @@
 //!   (`--help`, `-h`, or the `:help` directive in the REPL) — and outputs
 //!   to the terminal only.
 //! - In the REPL, the application help is followed by the list of
-//!   directives, rendered by [`HelpFormatter::format_directives`]. That
-//!   method has a default implementation, so a custom formatter only needs
-//!   [`HelpFormatter::format_app`] and [`HelpFormatter::format_command`].
+//!   directives, rendered by [`HelpFormatter::format_directives`].
+//! - `--help <command> <item>...` names one option, argument, global
+//!   option, discriminant or key; the interfaces resolve it to a
+//!   [`HelpTarget`] and call [`HelpFormatter::format_item`].
+//! - `format_directives` and `format_item` have default implementations,
+//!   so a custom formatter only needs [`HelpFormatter::format_app`] and
+//!   [`HelpFormatter::format_command`].
 //!
 //! # Extension point
 //!
@@ -41,7 +45,8 @@
 
 use crate::config::directive::{DirectiveDefinition, DIRECTIVE_PREFIX};
 use crate::config::schema::{
-    ArgumentType, CommandDefinition, CommandsConfig, OptionDefinition, ValidationRule,
+    ArgumentDefinition, ArgumentType, CommandDefinition, CommandsConfig, OptionDefinition,
+    ValidationRule,
 };
 use colored::Colorize;
 
@@ -55,8 +60,9 @@ use colored::Colorize;
 /// [`format_command`](Self::format_command) receive the full
 /// [`CommandsConfig`] so implementations have access to metadata, commands,
 /// and global options. [`format_directives`](Self::format_directives)
-/// receives the REPL directive table and has a default implementation, so
-/// a formatter only needs the first two methods.
+/// receives the REPL directive table, and [`format_item`](Self::format_item)
+/// one item named after `--help`. Both have a default implementation, so a
+/// formatter only needs the first two methods.
 ///
 /// # Object safety
 ///
@@ -149,6 +155,151 @@ pub trait HelpFormatter {
     /// ```
     fn format_directives(&self, directives: &[DirectiveDefinition]) -> String {
         directive_section(directives, false)
+    }
+
+    /// Generate help text for one item of the configuration.
+    ///
+    /// Called for `--help <command> <item>...` and `--help <global
+    /// option>`, once the words have been resolved to a [`HelpTarget`].
+    ///
+    /// The default implementation prints the help of the whole command
+    /// that declares the item, through [`format_command`](Self::format_command),
+    /// or the application help, through [`format_app`](Self::format_app),
+    /// for a global option and its discriminants and keys. A formatter that
+    /// does not implement this method keeps working: it shows more than
+    /// asked, never less.
+    ///
+    /// [`HelpTarget`] is `#[non_exhaustive]`: an implementation that
+    /// matches on it needs a wildcard arm, which can fall back on the
+    /// default behaviour.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use dynamic_cli::config::load_yaml;
+    /// use dynamic_cli::config::schema::CommandsConfig;
+    /// use dynamic_cli::help::{HelpFormatter, HelpTarget};
+    ///
+    /// struct Short;
+    ///
+    /// impl HelpFormatter for Short {
+    ///     fn format_app(&self, config: &CommandsConfig) -> String {
+    ///         format!("{} {}", config.metadata.prompt, config.metadata.version)
+    ///     }
+    ///     fn format_command(&self, _config: &CommandsConfig, command: &str) -> String {
+    ///         format!("help of {command}")
+    ///     }
+    ///     fn format_item(&self, config: &CommandsConfig, target: &HelpTarget<'_>) -> String {
+    ///         match target {
+    ///             HelpTarget::Option { command, option } => {
+    ///                 format!("{} --{}: {}", command.name, option.name, option.description)
+    ///             }
+    ///             // Anything else: the whole command, or the application.
+    ///             _ => self.format_app(config),
+    ///         }
+    ///     }
+    /// }
+    ///
+    /// let config = load_yaml(r#"
+    /// metadata: { version: "1.0.0", prompt: "app", prompt_suffix: " > " }
+    /// commands:
+    ///   - name: add
+    ///     description: "Add a task"
+    ///     required: false
+    ///     arguments: []
+    ///     options:
+    ///       - { name: priority, long: priority, option_type: string, description: "Task priority" }
+    ///     implementation: add_handler
+    /// "#).unwrap();
+    ///
+    /// let command = &config.commands[0];
+    /// let target = HelpTarget::Option { command, option: &command.options[0] };
+    /// assert_eq!(Short.format_item(&config, &target), "add --priority: Task priority");
+    /// ```
+    fn format_item(&self, config: &CommandsConfig, target: &HelpTarget<'_>) -> String {
+        match target.declaring_command() {
+            Some(command) => self.format_command(config, &command.name),
+            None => self.format_app(config),
+        }
+    }
+}
+
+// ============================================================================
+// Help target
+// ============================================================================
+
+/// One item of the configuration that help can describe on its own.
+///
+/// Built by the interfaces from the words after `--help`: the CLI and the
+/// REPL resolve `--help config --model species` to a
+/// [`HelpTarget::Discriminant`], then call
+/// [`HelpFormatter::format_item`]. A command alone and the application
+/// keep their own methods, [`HelpFormatter::format_command`] and
+/// [`HelpFormatter::format_app`].
+///
+/// A target describes a place in the configuration, not what the user
+/// typed: an alias, a short flag and a long flag lead to the same target.
+///
+/// Each variant holds references into the [`CommandsConfig`] passed along
+/// with it. `command` is the command that declares the item, so it is
+/// `None` for the discriminants and keys of a global option (the
+/// configuration validator rejects repeatable global options today); in
+/// [`HelpTarget::GlobalOption`] it is the command the global option was
+/// named in, if any (`--help run --verbose`).
+///
+/// The enum is `#[non_exhaustive]`: new kinds of items may be added
+/// without breaking formatters, which must keep a wildcard arm.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum HelpTarget<'a> {
+    /// A positional argument of a command: `--help run source`
+    Argument {
+        command: &'a CommandDefinition,
+        argument: &'a ArgumentDefinition,
+    },
+
+    /// An option of a command: `--help add --priority`, `--help add -p`
+    Option {
+        command: &'a CommandDefinition,
+        option: &'a OptionDefinition,
+    },
+
+    /// A global option, named alone (`--help --verbose`) or within a
+    /// command (`--help run --verbose`)
+    GlobalOption {
+        command: Option<&'a CommandDefinition>,
+        option: &'a OptionDefinition,
+    },
+
+    /// A discriminant of a repeatable option: `--help add --notify email`
+    Discriminant {
+        command: Option<&'a CommandDefinition>,
+        option: &'a OptionDefinition,
+        discriminant: &'a str,
+    },
+
+    /// A key of a discriminant: `--help add --notify webhook url`
+    Parameter {
+        command: Option<&'a CommandDefinition>,
+        option: &'a OptionDefinition,
+        discriminant: &'a str,
+        parameter: &'a ArgumentDefinition,
+    },
+}
+
+impl<'a> HelpTarget<'a> {
+    /// The command that declares the item; `None` for a global option and
+    /// its discriminants and keys.
+    fn declaring_command(&self) -> Option<&'a CommandDefinition> {
+        match *self {
+            HelpTarget::Argument { command, .. } | HelpTarget::Option { command, .. } => {
+                Some(command)
+            }
+            HelpTarget::GlobalOption { .. } => None,
+            HelpTarget::Discriminant { command, .. } | HelpTarget::Parameter { command, .. } => {
+                command
+            }
+        }
     }
 }
 
@@ -557,6 +708,391 @@ impl HelpFormatter for DefaultHelpFormatter {
     /// ```
     fn format_directives(&self, directives: &[DirectiveDefinition]) -> String {
         directive_section(directives, true)
+    }
+
+    /// Format the detailed help of one item.
+    ///
+    /// Each item starts with its path and description, then a USAGE line.
+    /// What follows depends on the item:
+    ///
+    /// ```text
+    /// add --notify — Notify someone when the task is completed
+    ///
+    /// USAGE:
+    ///     add --notify <email|webhook> [<key>=<value>]...
+    ///
+    /// DISCRIMINANTS:
+    ///     email      to (required)
+    ///     webhook    url (required), token
+    /// ```
+    ///
+    /// ```text
+    /// add --notify webhook — Notify someone when the task is completed
+    ///
+    /// USAGE:
+    ///     add --notify webhook url=<string> [<key>=<value>]...
+    ///
+    /// KEYS:
+    ///     url      (string, required)          Endpoint URL
+    ///     token    (string, optional, secure)  Bearer token
+    /// ```
+    ///
+    /// ```text
+    /// add --priority — Task priority
+    ///
+    /// USAGE:
+    ///     add --priority <string>
+    ///
+    /// DETAILS:
+    ///     flags       --priority, -p
+    ///     type        string
+    ///     required    no
+    ///     choices     low, medium, high
+    ///     default     medium
+    /// ```
+    ///
+    /// - A repeatable option lists its discriminants with their keys; a
+    ///   discriminant lists its keys in full.
+    /// - A scalar option, an argument and a key end with a DETAILS
+    ///   section; an argument shows its position and its validation rules
+    ///   in full (`must exist`, `extension: yaml, yml`, `between 0 and
+    ///   100`).
+    /// - A global option is shown without command, with
+    ///   `scope  global, applies to every command` first in DETAILS.
+    fn format_item(&self, _config: &CommandsConfig, target: &HelpTarget<'_>) -> String {
+        match *target {
+            HelpTarget::Argument { command, argument } => Self::item_argument(command, argument),
+            HelpTarget::Option { command, option } => {
+                Self::item_option(Some(command), option, false)
+            }
+            HelpTarget::GlobalOption { option, .. } => Self::item_option(None, option, true),
+            HelpTarget::Discriminant {
+                command,
+                option,
+                discriminant,
+            } => Self::item_discriminant(command, option, discriminant),
+            HelpTarget::Parameter {
+                command,
+                option,
+                discriminant,
+                parameter,
+            } => Self::item_parameter(command, option, discriminant, parameter),
+        }
+    }
+}
+
+// ============================================================================
+// Item help (DefaultHelpFormatter)
+// ============================================================================
+
+/// Value of the `scope` line of a global option
+const GLOBAL_SCOPE: &str = "global, applies to every command";
+
+impl DefaultHelpFormatter {
+    /// `<path> — <description>`, the first line of every item
+    fn item_header(path: &str, description: &str) -> String {
+        format!("{} — {}\n", path.bold().cyan(), description)
+    }
+
+    /// The USAGE section, holding one line
+    fn item_usage(line: &str) -> String {
+        format!("\n{}\n    {}\n", "USAGE:".bold(), line)
+    }
+
+    /// The DETAILS section: one `label  value` row per entry, labels
+    /// aligned. A row with an empty label continues the previous one.
+    fn item_details(rows: &[(&str, String)]) -> String {
+        if rows.is_empty() {
+            return String::new();
+        }
+        let col_width = rows
+            .iter()
+            .map(|(label, _)| display_width(label))
+            .max()
+            .unwrap_or(0)
+            + 4;
+        let mut out = format!("\n{}\n", "DETAILS:".bold());
+        for (label, value) in rows {
+            out.push_str(&format!(
+                "    {}{}\n",
+                Self::pad(label, col_width).dimmed(),
+                value
+            ));
+        }
+        out
+    }
+
+    /// How an option is named in a path: its long flag, else its short
+    /// flag, else its name
+    fn primary_flag(opt: &OptionDefinition) -> String {
+        match (&opt.long, &opt.short) {
+            (Some(long), _) => format!("--{long}"),
+            (None, Some(short)) => format!("-{short}"),
+            (None, None) => opt.name.clone(),
+        }
+    }
+
+    /// `<command> <flag>`, or the flag alone for a global option
+    fn option_path(command: Option<&CommandDefinition>, opt: &OptionDefinition) -> String {
+        match command {
+            Some(command) => format!("{} {}", command.name, Self::primary_flag(opt)),
+            None => Self::primary_flag(opt),
+        }
+    }
+
+    /// `yes` or `no`
+    fn yes_no(flag: bool) -> String {
+        if flag { "yes" } else { "no" }.to_string()
+    }
+
+    /// Validation rules in full, one per entry; rules that check nothing
+    /// are left out, as in [`Self::validation_summary`].
+    fn validation_rules(rules: &[ValidationRule]) -> Vec<String> {
+        rules
+            .iter()
+            .filter_map(|rule| match rule {
+                ValidationRule::MustExist { must_exist: true } => Some("must exist".to_string()),
+                ValidationRule::MustExist { must_exist: false } => None,
+                ValidationRule::Extensions { extensions } if extensions.is_empty() => None,
+                ValidationRule::Extensions { extensions } => {
+                    Some(format!("extension: {}", extensions.join(", ")))
+                }
+                ValidationRule::Range { min, max } => match (min, max) {
+                    (Some(min), Some(max)) => Some(format!("between {min} and {max}")),
+                    (Some(min), None) => Some(format!("at least {min}")),
+                    (None, Some(max)) => Some(format!("at most {max}")),
+                    (None, None) => None,
+                },
+            })
+            .collect()
+    }
+
+    /// DETAILS rows of an argument or a key: type, required, secure (when
+    /// set) and validation rules
+    fn definition_rows(def: &ArgumentDefinition) -> Vec<(&'static str, String)> {
+        let mut rows = vec![
+            ("type", Self::type_label(def.arg_type).to_string()),
+            ("required", Self::yes_no(def.required)),
+        ];
+        if def.secure {
+            rows.push((
+                "secure",
+                "yes: the line is kept out of the REPL history".to_string(),
+            ));
+        }
+        for (i, rule) in Self::validation_rules(&def.validation)
+            .into_iter()
+            .enumerate()
+        {
+            rows.push((if i == 0 { "rules" } else { "" }, rule));
+        }
+        rows
+    }
+
+    /// Help of a positional argument
+    fn item_argument(command: &CommandDefinition, argument: &ArgumentDefinition) -> String {
+        let marker = |a: &ArgumentDefinition| {
+            if a.required {
+                format!("<{}>", a.name)
+            } else {
+                format!("[{}]", a.name)
+            }
+        };
+        let position = command
+            .arguments
+            .iter()
+            .position(|a| std::ptr::eq(a, argument))
+            .unwrap_or(0);
+
+        // Usage: the arguments up to this one, so its place is visible.
+        let mut usage = command.name.clone();
+        for a in command.arguments.iter().take(position + 1) {
+            usage.push(' ');
+            usage.push_str(&marker(a));
+        }
+
+        let mut rows = vec![(
+            "position",
+            format!("{} of {}", position + 1, command.arguments.len()),
+        )];
+        rows.extend(Self::definition_rows(argument));
+
+        let mut out = Self::item_header(
+            &format!("{} {}", command.name, marker(argument)),
+            &argument.description,
+        );
+        out.push_str(&Self::item_usage(&usage));
+        out.push_str(&Self::item_details(&rows));
+        out
+    }
+
+    /// Help of an option, of a command or global
+    fn item_option(
+        command: Option<&CommandDefinition>,
+        opt: &OptionDefinition,
+        global: bool,
+    ) -> String {
+        let path = Self::option_path(command, opt);
+        let mut out = Self::item_header(&path, &opt.description);
+        let scope = global.then(|| ("scope", GLOBAL_SCOPE.to_string()));
+
+        if opt.repeatable {
+            out.push_str(&Self::item_usage(&format!(
+                "{path} <{}> [<key>=<value>]...",
+                opt.choices.join("|")
+            )));
+            out.push_str(&Self::discriminant_section(opt));
+            out.push_str(&Self::item_details(&scope.into_iter().collect::<Vec<_>>()));
+            return out;
+        }
+
+        let usage = if matches!(opt.option_type, ArgumentType::Bool) {
+            path
+        } else {
+            format!("{path} <{}>", Self::type_label(opt.option_type))
+        };
+        out.push_str(&Self::item_usage(&usage));
+
+        let mut rows: Vec<(&str, String)> = scope.into_iter().collect();
+        rows.push(("flags", Self::option_flags(opt)));
+        rows.push(("type", Self::type_label(opt.option_type).to_string()));
+        rows.push(("required", Self::yes_no(opt.required)));
+        if !opt.choices.is_empty() {
+            rows.push(("choices", opt.choices.join(", ")));
+        }
+        if let Some(default) = &opt.default {
+            rows.push(("default", default.clone()));
+        }
+        out.push_str(&Self::item_details(&rows));
+        out
+    }
+
+    /// The keys of a discriminant, in declaration order
+    fn keys_of<'o>(opt: &'o OptionDefinition, discriminant: &str) -> &'o [ArgumentDefinition] {
+        opt.option_parameters
+            .get(discriminant)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// The DISCRIMINANTS section of a repeatable option: each
+    /// discriminant with the names of its keys, `(required)` marked
+    fn discriminant_section(opt: &OptionDefinition) -> String {
+        if opt.choices.is_empty() {
+            return String::new();
+        }
+        // Four spaces after the longest discriminant, as in DETAILS.
+        let col_width = opt
+            .choices
+            .iter()
+            .map(|c| display_width(c))
+            .max()
+            .unwrap_or(0)
+            + 2;
+        let mut out = format!("\n{}\n", "DISCRIMINANTS:".bold());
+        for choice in &opt.choices {
+            let keys: Vec<String> = Self::keys_of(opt, choice)
+                .iter()
+                .map(|k| {
+                    if k.required {
+                        format!("{} (required)", k.name)
+                    } else {
+                        k.name.clone()
+                    }
+                })
+                .collect();
+            out.push_str(&format!(
+                "    {}  {}\n",
+                Self::pad(choice, col_width).green(),
+                keys.join(", ")
+            ));
+        }
+        out
+    }
+
+    /// Help of a discriminant: its keys in full
+    fn item_discriminant(
+        command: Option<&CommandDefinition>,
+        opt: &OptionDefinition,
+        discriminant: &str,
+    ) -> String {
+        let path = format!("{} {}", Self::option_path(command, opt), discriminant);
+        let keys = Self::keys_of(opt, discriminant);
+
+        let mut usage = path.clone();
+        for key in keys.iter().filter(|k| k.required) {
+            usage.push_str(&format!(
+                " {}=<{}>",
+                key.name,
+                Self::type_label(key.arg_type)
+            ));
+        }
+        if keys.iter().any(|k| !k.required) {
+            usage.push_str(" [<key>=<value>]...");
+        }
+
+        let mut out = Self::item_header(&path, &opt.description);
+        out.push_str(&Self::item_usage(&usage));
+
+        if !keys.is_empty() {
+            let labels: Vec<String> = keys
+                .iter()
+                .map(|k| {
+                    let required = if k.required { "required" } else { "optional" };
+                    let secure = if k.secure { ", secure" } else { "" };
+                    format!("({}, {required}{secure})", Self::type_label(k.arg_type))
+                })
+                .collect();
+            // Four spaces after the longest key, as in DETAILS.
+            let name_width = keys
+                .iter()
+                .map(|k| display_width(&k.name))
+                .max()
+                .unwrap_or(0)
+                + 2;
+            let label_width = labels.iter().map(|l| display_width(l)).max().unwrap_or(0);
+
+            out.push_str(&format!("\n{}\n", "KEYS:".bold()));
+            for (key, label) in keys.iter().zip(labels.iter()) {
+                out.push_str(&format!(
+                    "    {}  {}  {}{}\n",
+                    Self::pad(&key.name, name_width).green(),
+                    Self::pad(label, label_width).dimmed(),
+                    key.description,
+                    Self::validation_summary(&key.validation).dimmed()
+                ));
+            }
+        }
+        if command.is_none() {
+            out.push_str(&Self::item_details(&[("scope", GLOBAL_SCOPE.to_string())]));
+        }
+        out
+    }
+
+    /// Help of a key of a discriminant
+    fn item_parameter(
+        command: Option<&CommandDefinition>,
+        opt: &OptionDefinition,
+        discriminant: &str,
+        parameter: &ArgumentDefinition,
+    ) -> String {
+        let occurrence = format!("{} {}", Self::option_path(command, opt), discriminant);
+        let mut out = Self::item_header(
+            &format!("{occurrence} {}", parameter.name),
+            &parameter.description,
+        );
+        out.push_str(&Self::item_usage(&format!(
+            "{occurrence} {}=<{}>",
+            parameter.name,
+            Self::type_label(parameter.arg_type)
+        )));
+        let mut rows = Vec::new();
+        if command.is_none() {
+            rows.push(("scope", GLOBAL_SCOPE.to_string()));
+        }
+        rows.extend(Self::definition_rows(parameter));
+        out.push_str(&Self::item_details(&rows));
+        out
     }
 }
 
@@ -1585,5 +2121,463 @@ mod tests {
             make_formatter().format_directives(&table),
             MinimalFormatter.format_directives(&table)
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // format_item
+    // -----------------------------------------------------------------------
+
+    fn items() -> CommandsConfig {
+        item_fixture::config()
+    }
+
+    fn cmd<'a>(config: &'a CommandsConfig, name: &str) -> &'a CommandDefinition {
+        config.commands.iter().find(|c| c.name == name).unwrap()
+    }
+
+    fn opt<'a>(command: &'a CommandDefinition, name: &str) -> &'a OptionDefinition {
+        command.options.iter().find(|o| o.name == name).unwrap()
+    }
+
+    fn global<'a>(config: &'a CommandsConfig, name: &str) -> &'a OptionDefinition {
+        config
+            .global_options
+            .iter()
+            .find(|o| o.name == name)
+            .unwrap()
+    }
+
+    fn param<'a>(option: &'a OptionDefinition, disc: &str, key: &str) -> &'a ArgumentDefinition {
+        option.option_parameters[disc]
+            .iter()
+            .find(|p| p.name == key)
+            .unwrap()
+    }
+
+    #[test]
+    fn test_format_item_repeatable_option_lists_discriminants_and_keys() {
+        no_color();
+        let config = items();
+        let add = cmd(&config, "add");
+        let target = HelpTarget::Option {
+            command: add,
+            option: opt(add, "notify"),
+        };
+        assert_eq!(
+            make_formatter().format_item(&config, &target),
+            "add --notify — Notify someone when the task is completed\n\
+             \n\
+             USAGE:\n    add --notify <email|webhook> [<key>=<value>]...\n\
+             \n\
+             DISCRIMINANTS:\n    \
+             email      to (required)\n    \
+             webhook    url (required), token\n"
+        );
+    }
+
+    #[test]
+    fn test_format_item_discriminant_lists_keys_in_full() {
+        no_color();
+        let config = items();
+        let add = cmd(&config, "add");
+        let target = HelpTarget::Discriminant {
+            command: Some(add),
+            option: opt(add, "notify"),
+            discriminant: "webhook",
+        };
+        assert_eq!(
+            make_formatter().format_item(&config, &target),
+            "add --notify webhook — Notify someone when the task is completed\n\
+             \n\
+             USAGE:\n    add --notify webhook url=<string> [<key>=<value>]...\n\
+             \n\
+             KEYS:\n    \
+             url      (string, required)          Endpoint URL\n    \
+             token    (string, optional, secure)  Bearer token\n"
+        );
+    }
+
+    #[test]
+    fn test_format_item_discriminant_with_required_keys_only() {
+        no_color();
+        let config = items();
+        let add = cmd(&config, "add");
+        let target = HelpTarget::Discriminant {
+            command: Some(add),
+            option: opt(add, "notify"),
+            discriminant: "email",
+        };
+        let out = make_formatter().format_item(&config, &target);
+        assert!(
+            out.contains("USAGE:\n    add --notify email to=<string>\n"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn test_format_item_scalar_option_details() {
+        no_color();
+        let config = items();
+        let add = cmd(&config, "add");
+        let target = HelpTarget::Option {
+            command: add,
+            option: opt(add, "priority"),
+        };
+        assert_eq!(
+            make_formatter().format_item(&config, &target),
+            "add --priority — Task priority\n\
+             \n\
+             USAGE:\n    add --priority <string>\n\
+             \n\
+             DETAILS:\n    \
+             flags       --priority, -p\n    \
+             type        string\n    \
+             required    no\n    \
+             choices     low, medium, high\n    \
+             default     medium\n"
+        );
+    }
+
+    #[test]
+    fn test_format_item_bool_option_takes_no_value() {
+        no_color();
+        let config = items();
+        let add = cmd(&config, "add");
+        let target = HelpTarget::Option {
+            command: add,
+            option: opt(add, "urgent"),
+        };
+        let out = make_formatter().format_item(&config, &target);
+        assert!(out.contains("USAGE:\n    add --urgent\n"), "{out}");
+        assert!(!out.contains("choices"), "{out}");
+        assert!(!out.contains("default"), "{out}");
+    }
+
+    #[test]
+    fn test_format_item_argument_position_and_rules_in_full() {
+        no_color();
+        let config = items();
+        let import = cmd(&config, "import");
+        let target = HelpTarget::Argument {
+            command: import,
+            argument: &import.arguments[1],
+        };
+        assert_eq!(
+            make_formatter().format_item(&config, &target),
+            "import [limit] — Rows to read\n\
+             \n\
+             USAGE:\n    import <file> [limit]\n\
+             \n\
+             DETAILS:\n    \
+             position    2 of 2\n    \
+             type        integer\n    \
+             required    no\n    \
+             rules       between 1 and 100\n"
+        );
+    }
+
+    #[test]
+    fn test_format_item_argument_rules_one_per_line() {
+        no_color();
+        let config = items();
+        let import = cmd(&config, "import");
+        let target = HelpTarget::Argument {
+            command: import,
+            argument: &import.arguments[0],
+        };
+        let out = make_formatter().format_item(&config, &target);
+        assert!(
+            out.contains("    rules       must exist\n                extension: csv, tsv\n"),
+            "{out}"
+        );
+        assert!(out.contains("USAGE:\n    import <file>\n"), "{out}");
+    }
+
+    #[test]
+    fn test_validation_rules_bounds() {
+        let rules = [
+            ValidationRule::Range {
+                min: Some(0.0),
+                max: None,
+            },
+            ValidationRule::Range {
+                min: None,
+                max: Some(9.5),
+            },
+            ValidationRule::Range {
+                min: None,
+                max: None,
+            },
+            ValidationRule::MustExist { must_exist: false },
+            ValidationRule::Extensions { extensions: vec![] },
+        ];
+        assert_eq!(
+            DefaultHelpFormatter::validation_rules(&rules),
+            vec!["at least 0".to_string(), "at most 9.5".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_format_item_parameter_details() {
+        no_color();
+        let config = items();
+        let add = cmd(&config, "add");
+        let notify = opt(add, "notify");
+        let target = HelpTarget::Parameter {
+            command: Some(add),
+            option: notify,
+            discriminant: "webhook",
+            parameter: param(notify, "webhook", "token"),
+        };
+        assert_eq!(
+            make_formatter().format_item(&config, &target),
+            "add --notify webhook token — Bearer token\n\
+             \n\
+             USAGE:\n    add --notify webhook token=<string>\n\
+             \n\
+             DETAILS:\n    \
+             type        string\n    \
+             required    no\n    \
+             secure      yes: the line is kept out of the REPL history\n"
+        );
+    }
+
+    #[test]
+    fn test_format_item_global_option_has_scope_and_no_command() {
+        no_color();
+        let config = items();
+        let target = HelpTarget::GlobalOption {
+            command: Some(cmd(&config, "add")),
+            option: global(&config, "level"),
+        };
+        assert_eq!(
+            make_formatter().format_item(&config, &target),
+            "--level — Log level\n\
+             \n\
+             USAGE:\n    --level <string>\n\
+             \n\
+             DETAILS:\n    \
+             scope       global, applies to every command\n    \
+             flags       --level, -l\n    \
+             type        string\n    \
+             required    no\n    \
+             choices     info, debug\n"
+        );
+    }
+
+    #[test]
+    fn test_format_item_global_repeatable_option_and_its_items() {
+        no_color();
+        let config = item_fixture::with_repeatable_global();
+        let trace = global(&config, "trace");
+        let f = make_formatter();
+
+        let out = f.format_item(
+            &config,
+            &HelpTarget::GlobalOption {
+                command: None,
+                option: trace,
+            },
+        );
+        assert!(out.starts_with("--trace — Trace a subsystem\n"), "{out}");
+        assert!(out.contains("DISCRIMINANTS:\n    io    path\n"), "{out}");
+        assert!(
+            out.ends_with("DETAILS:\n    scope    global, applies to every command\n"),
+            "{out}"
+        );
+
+        let out = f.format_item(
+            &config,
+            &HelpTarget::Discriminant {
+                command: None,
+                option: trace,
+                discriminant: "io",
+            },
+        );
+        assert!(out.starts_with("--trace io — Trace a subsystem\n"), "{out}");
+        assert!(out.contains("scope    global"), "{out}");
+
+        let out = f.format_item(
+            &config,
+            &HelpTarget::Parameter {
+                command: None,
+                option: trace,
+                discriminant: "io",
+                parameter: param(trace, "io", "path"),
+            },
+        );
+        assert!(out.starts_with("--trace io path — Traced path\n"), "{out}");
+        assert!(
+            out.contains("USAGE:\n    --trace io path=<path>\n"),
+            "{out}"
+        );
+        assert!(out.contains("scope       global"), "{out}");
+    }
+
+    #[test]
+    fn test_format_item_option_without_long_flag_uses_short_or_name() {
+        let mut option = opt(cmd(&items(), "add"), "priority").clone();
+        option.long = None;
+        assert_eq!(DefaultHelpFormatter::primary_flag(&option), "-p");
+        option.short = None;
+        assert_eq!(DefaultHelpFormatter::primary_flag(&option), "priority");
+    }
+
+    #[test]
+    fn test_format_item_default_falls_back_on_command_or_app() {
+        // `MinimalFormatter` does not implement `format_item`.
+        let config = item_fixture::with_repeatable_global();
+        let add = cmd(&config, "add");
+        let notify = opt(add, "notify");
+        let trace = global(&config, "trace");
+
+        let to_command = [
+            HelpTarget::Argument {
+                command: cmd(&config, "import"),
+                argument: &cmd(&config, "import").arguments[0],
+            },
+            HelpTarget::Option {
+                command: add,
+                option: notify,
+            },
+            HelpTarget::Discriminant {
+                command: Some(add),
+                option: notify,
+                discriminant: "email",
+            },
+            HelpTarget::Parameter {
+                command: Some(add),
+                option: notify,
+                discriminant: "email",
+                parameter: param(notify, "email", "to"),
+            },
+        ];
+        for target in &to_command {
+            let expected = match target.declaring_command() {
+                Some(c) => c.name.clone(),
+                None => unreachable!(),
+            };
+            assert_eq!(MinimalFormatter.format_item(&config, target), expected);
+        }
+
+        let to_app = [
+            HelpTarget::GlobalOption {
+                command: Some(add),
+                option: global(&config, "level"),
+            },
+            HelpTarget::Discriminant {
+                command: None,
+                option: trace,
+                discriminant: "io",
+            },
+            HelpTarget::Parameter {
+                command: None,
+                option: trace,
+                discriminant: "io",
+                parameter: param(trace, "io", "path"),
+            },
+        ];
+        for target in &to_app {
+            assert_eq!(MinimalFormatter.format_item(&config, target), "items");
+        }
+    }
+}
+
+/// Configuration shared by the item-help tests of the help module and of
+/// both interfaces
+#[cfg(test)]
+pub(crate) mod item_fixture {
+    use crate::config::schema::CommandsConfig;
+    use crate::config::{load_yaml, validate_config};
+
+    pub(crate) const YAML: &str = r#"
+metadata:
+  version: "1.0.0"
+  prompt: "items"
+  prompt_suffix: " > "
+commands:
+  - name: add
+    aliases: [new]
+    description: "Add a task"
+    required: false
+    arguments:
+      - { name: title, arg_type: string, required: true, description: "Task title" }
+    options:
+      - name: priority
+        short: p
+        long: priority
+        option_type: string
+        default: "medium"
+        description: "Task priority"
+        choices: [low, medium, high]
+      - name: urgent
+        long: urgent
+        option_type: bool
+        description: "Mark as urgent"
+      - name: notify
+        long: notify
+        option_type: string
+        repeatable: true
+        description: "Notify someone when the task is completed"
+        choices: [email, webhook]
+        option_parameters:
+          email:
+            - { name: to, arg_type: string, required: true, description: "Recipient address" }
+          webhook:
+            - { name: url, arg_type: string, required: true, description: "Endpoint URL" }
+            - { name: token, arg_type: string, required: false, secure: true, description: "Bearer token" }
+    implementation: add_handler
+  - name: import
+    description: "Import rows"
+    required: false
+    arguments:
+      - name: file
+        arg_type: path
+        required: true
+        description: "Input file"
+        validation:
+          - must_exist: true
+          - extensions: [csv, tsv]
+      - name: limit
+        arg_type: integer
+        required: false
+        description: "Rows to read"
+        validation:
+          - { min: 1, max: 100 }
+    options: []
+    implementation: import_handler
+global_options:
+  - name: level
+    short: l
+    long: level
+    option_type: string
+    description: "Log level"
+    choices: [info, debug]
+"#;
+
+    /// A repeatable global option, appended to [`YAML`]
+    const TRACE: &str = r#"
+  - name: trace
+    long: trace
+    option_type: string
+    repeatable: true
+    description: "Trace a subsystem"
+    choices: [io]
+    option_parameters:
+      io:
+        - { name: path, arg_type: path, required: false, description: "Traced path" }
+"#;
+
+    pub(crate) fn config() -> CommandsConfig {
+        let config = load_yaml(YAML).unwrap();
+        validate_config(&config).unwrap();
+        config
+    }
+
+    /// [`config`] plus a repeatable global option, which the validator
+    /// rejects today: not validated, it only reaches the help targets
+    /// whose `command` is `None`.
+    pub(crate) fn with_repeatable_global() -> CommandsConfig {
+        load_yaml(&format!("{}{}", YAML.trim_end(), TRACE)).unwrap()
     }
 }

@@ -143,7 +143,7 @@ pub use interface::{CliInterface, ReplInterface, ScriptErrorPolicy, ScriptOutcom
 pub use builder::{CliApp, CliBuilder};
 
 // Helper system
-pub use help::{DefaultHelpFormatter, HelpFormatter};
+pub use help::{DefaultHelpFormatter, HelpFormatter, HelpTarget};
 
 // Plugin system
 #[cfg(feature = "wasm-plugins")]
@@ -216,7 +216,7 @@ pub mod prelude {
     pub use crate::builder::{CliApp, CliBuilder};
 
     // Help system — re-exported so framework users need only `use dynamic_cli::prelude::*`
-    pub use crate::help::{DefaultHelpFormatter, HelpFormatter};
+    pub use crate::help::{DefaultHelpFormatter, HelpFormatter, HelpTarget};
 
     // Plugin system
     #[cfg(feature = "wasm-plugins")]
