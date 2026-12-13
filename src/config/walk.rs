@@ -34,9 +34,8 @@
 //! commands. The module reads the configuration only; it validates
 //! neither types nor values, and never replaces the parser.
 
-// DA-032 (#103), implemented by #107. First caller: item help (#111),
-// which removes this attribute.
-#![cfg_attr(not(test), allow(dead_code))]
+// DA-032 (#103), implemented by #107. First caller: item help (#111).
+// The line reading waits for completion and guided input (v0.12.0).
 
 use crate::config::schema::{
     ArgumentDefinition, ArgumentType, CommandDefinition, CommandsConfig, OptionDefinition,
@@ -54,7 +53,10 @@ pub(crate) enum Position<'a> {
     Root,
 
     /// A command, named by its name or one of its aliases
-    Command(&'a CommandDefinition),
+    ///
+    /// Help names the command by the word as typed; the definition is
+    /// read by the line reading's callers (v0.12.0) and by the tests.
+    Command(#[cfg_attr(not(test), allow(dead_code))] &'a CommandDefinition),
 
     /// A positional argument of a command
     Argument {
@@ -91,6 +93,7 @@ pub(crate) enum Position<'a> {
 }
 
 /// An item that may follow a position
+#[cfg_attr(not(test), allow(dead_code))] // line reading, until v0.12.0
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Next<'a> {
     /// A command name
@@ -116,6 +119,7 @@ pub(crate) enum Next<'a> {
 }
 
 /// Result of [`resolve_line`]
+#[cfg_attr(not(test), allow(dead_code))] // line reading, until v0.12.0
 #[derive(Debug, Clone)]
 pub(crate) struct Resolution<'a> {
     /// The position reached by the last word
@@ -212,6 +216,7 @@ impl<'a> Cursor<'a> {
     }
 
     /// The command entered, if any
+    #[cfg_attr(not(test), allow(dead_code))] // line reading, until v0.12.0
     pub(crate) fn command(&self) -> Option<&'a CommandDefinition> {
         self.command
     }
@@ -294,6 +299,7 @@ impl<'a> Cursor<'a> {
     }
 
     /// Enter the next positional argument, if the command has one left
+    #[cfg_attr(not(test), allow(dead_code))] // line reading, until v0.12.0
     pub(crate) fn enter_next_argument(&mut self) -> bool {
         let Some(command) = self.command else {
             return false;
@@ -382,6 +388,7 @@ impl<'a> Cursor<'a> {
     }
 
     /// Close the current occurrence: its keys can no longer be given
+    #[cfg_attr(not(test), allow(dead_code))] // line reading, until v0.12.0
     pub(crate) fn end_occurrence(&mut self) {
         self.occurrence = None;
     }
@@ -420,6 +427,7 @@ impl<'a> Cursor<'a> {
     }
 
     /// Discriminants of the repeatable option the cursor is on
+    #[cfg_attr(not(test), allow(dead_code))] // line reading, until v0.12.0
     pub(crate) fn next_discriminants(&self) -> Vec<Next<'a>> {
         self.current_option()
             .filter(|o| o.repeatable)
@@ -481,6 +489,7 @@ impl<'a> Cursor<'a> {
     }
 
     /// Every flag that may be typed at command level, as typed
+    #[cfg_attr(not(test), allow(dead_code))] // line reading, until v0.12.0
     fn flag_candidates(&self) -> Vec<String> {
         let local = self.command.map(|c| c.options.as_slice()).unwrap_or(&[]);
         local
@@ -525,6 +534,7 @@ fn flags_of(option: &OptionDefinition) -> Vec<String> {
 // ============================================================================
 
 /// What the line reading expects for the next word
+#[cfg_attr(not(test), allow(dead_code))] // line reading, until v0.12.0
 #[derive(Debug, Clone, Copy)]
 enum Expect<'a> {
     /// An element: command, argument value or flag
@@ -561,6 +571,7 @@ enum Expect<'a> {
 /// unknown command or flag, unknown discriminant or key, a value with no
 /// positional argument left, `--long=value` or `-svalue` on a repeatable
 /// option.
+#[cfg_attr(not(test), allow(dead_code))] // line reading, until v0.12.0
 pub(crate) fn resolve_line<'a, S: AsRef<str>>(
     config: &'a CommandsConfig,
     words: &[S],
@@ -623,6 +634,7 @@ pub(crate) fn resolve_line<'a, S: AsRef<str>>(
 }
 
 /// Read one element of a line: command, flag or argument value
+#[cfg_attr(not(test), allow(dead_code))] // line reading, until v0.12.0
 fn line_element<'a>(
     cursor: &mut Cursor<'a>,
     index: usize,
@@ -688,6 +700,7 @@ fn line_element<'a>(
 }
 
 /// What a flag given without an attached value expects next
+#[cfg_attr(not(test), allow(dead_code))] // line reading, until v0.12.0
 fn after_flag(option: &OptionDefinition) -> Expect<'_> {
     if option.repeatable {
         Expect::Discriminant
