@@ -35,6 +35,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`app --verbose`), and those values apply to every line of the
   session, `:load` included. A line cannot give them again; a global
   option not set at launch may be given on a line, for that line only.
+- **Item help: `--help <command> <item>...`**
+  ([#111](https://github.com/biface/dcli/issues/111)): in the CLI and
+  the REPL, `--help` followed by a command and one of its items prints
+  that item alone. An argument is named as is (`--help import file`:
+  position and validation rules in full), an option by its long or
+  short flag (`--help add -p`: type, choices, default), then a
+  discriminant of a repeatable option (`--help add --notify webhook`:
+  table of its keys) and one key (`--help add --notify webhook url`).
+  `--help --verbose` and `--help run --verbose` describe a global
+  option. A path that names nothing prints the word that failed and
+  what was expected in its place. In the REPL, `-h` takes the same
+  paths; `:help` still takes one command at most, and the
+  `<command> ... --help` forms still print the whole command help.
+- **`HelpTarget`** and **`HelpFormatter::format_item()`**
+  ([#111](https://github.com/biface/dcli/issues/111)): the item a help
+  path names, and the formatter method that renders it.
+  `format_item()` has a default body that prints the help of the
+  command declaring the item, or the application help for a global
+  option, so existing custom formatters compile unchanged. `HelpTarget`
+  is `#[non_exhaustive]`, exported from the crate root and the prelude.
 
 ### Changed
 
