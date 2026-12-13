@@ -578,7 +578,7 @@ mod tests {
     #[test]
     fn test_format_parse_unknown_option_parameter_with_suggestion() {
         let error: DynamicCliError = ParseError::UnknownOptionParameter {
-            option: "output".to_string(),
+            option: "--output".to_string(),
             discriminant: "csv".to_string(),
             key: "compression".to_string(),
             valid_keys: vec!["file".to_string(), "resolution".to_string()],
@@ -587,7 +587,7 @@ mod tests {
         .into();
 
         let formatted = format_error(&error);
-        assert!(formatted.contains("compression"));
+        assert!(formatted.contains("Unknown parameter 'compression' for option --output"));
         assert!(formatted.contains("csv"));
         assert!(formatted.contains("file"));
         assert!(formatted.contains("resolution"));
@@ -597,7 +597,7 @@ mod tests {
     #[test]
     fn test_format_parse_missing_required_option_parameter_with_suggestion() {
         let error: DynamicCliError = ParseError::MissingRequiredOptionParameter {
-            option: "output".to_string(),
+            option: "--output".to_string(),
             discriminant: "csv".to_string(),
             key: "file".to_string(),
             suggestion: Some(
@@ -607,7 +607,7 @@ mod tests {
         .into();
 
         let formatted = format_error(&error);
-        assert!(formatted.contains("file"));
+        assert!(formatted.contains("Missing required parameter 'file' for option --output"));
         assert!(formatted.contains("csv"));
         assert!(formatted.contains("Run --help export"));
     }
@@ -615,7 +615,7 @@ mod tests {
     #[test]
     fn test_format_parse_unknown_discriminant_with_suggestion() {
         let error: DynamicCliError = ParseError::UnknownDiscriminant {
-            option: "output".to_string(),
+            option: "--output".to_string(),
             value: "xml".to_string(),
             valid_choices: vec!["csv".to_string(), "plot".to_string()],
             suggestion: Some("Run --help export --output to see the valid kinds.".to_string()),
@@ -623,7 +623,7 @@ mod tests {
         .into();
 
         let formatted = format_error(&error);
-        assert!(formatted.contains("xml"));
+        assert!(formatted.contains("Unknown discriminant 'xml' for option --output"));
         assert!(formatted.contains("csv"));
         assert!(formatted.contains("plot"));
         assert!(formatted.contains("Run --help export"));
@@ -632,7 +632,7 @@ mod tests {
     #[test]
     fn test_format_parse_duplicate_option_occurrence_with_suggestion() {
         let error: DynamicCliError = ParseError::DuplicateOptionOccurrence {
-            option: "output".to_string(),
+            option: "--output".to_string(),
             discriminant: "csv".to_string(),
             params: vec![("file".to_string(), "results.csv".to_string())],
             suggestion: Some(
@@ -642,8 +642,8 @@ mod tests {
         .into();
 
         let formatted = format_error(&error);
+        assert!(formatted.contains("Duplicate occurrence of --output csv"));
         assert!(formatted.contains("results.csv"));
-        assert!(formatted.contains("csv"));
         assert!(formatted.contains("Remove one of the two identical"));
     }
 
@@ -687,26 +687,26 @@ mod tests {
         // silent #[derive(Debug)] removal on ParseError.
         let variants: Vec<ParseError> = vec![
             ParseError::UnknownOptionParameter {
-                option: "output".to_string(),
+                option: "--output".to_string(),
                 discriminant: "csv".to_string(),
                 key: "compression".to_string(),
                 valid_keys: vec!["file".to_string()],
                 suggestion: None,
             },
             ParseError::MissingRequiredOptionParameter {
-                option: "output".to_string(),
+                option: "--output".to_string(),
                 discriminant: "csv".to_string(),
                 key: "file".to_string(),
                 suggestion: None,
             },
             ParseError::UnknownDiscriminant {
-                option: "output".to_string(),
+                option: "--output".to_string(),
                 value: "xml".to_string(),
                 valid_choices: vec!["csv".to_string()],
                 suggestion: None,
             },
             ParseError::DuplicateOptionOccurrence {
-                option: "output".to_string(),
+                option: "--output".to_string(),
                 discriminant: "csv".to_string(),
                 params: vec![("file".to_string(), "results.csv".to_string())],
                 suggestion: None,

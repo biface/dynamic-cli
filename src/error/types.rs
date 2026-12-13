@@ -388,24 +388,28 @@ pub enum ParseError {
     /// The discriminant itself was valid, but a `key=value` pair used a
     /// key not declared in that discriminant's `option_parameters`.
     ///
+    /// `option` is the flag as the user types it, dashes included:
+    /// `--output`, or `-o` for an option without a long form.
+    ///
     /// # Example
     ///
     /// ```
     /// use dynamic_cli::error::ParseError;
     ///
     /// let error = ParseError::UnknownOptionParameter {
-    ///     option: "output".to_string(),
+    ///     option: "--output".to_string(),
     ///     discriminant: "csv".to_string(),
     ///     key: "compression".to_string(),
     ///     valid_keys: vec!["file".to_string(), "resolution".to_string()],
     ///     suggestion: Some("Run --help export --output csv to see the valid keys.".to_string()),
     /// };
     /// let msg = format!("{}", error);
-    /// assert!(msg.contains("compression"));
+    /// assert!(msg.contains("Unknown parameter 'compression' for option --output"));
     /// ```
-    #[error("Unknown parameter '{key}' for option --{option} (discriminant '{discriminant}'). Valid keys: {}", 
+    #[error("Unknown parameter '{key}' for option {option} (discriminant '{discriminant}'). Valid keys: {}", 
         .valid_keys.join(", "))]
     UnknownOptionParameter {
+        /// The flag, dashes included (`--output`, `-o`)
         option: String,
         discriminant: String,
         key: String,
@@ -416,24 +420,28 @@ pub enum ParseError {
 
     /// Required key missing from a repeatable option's occurrence
     ///
+    /// `option` is the flag as the user types it, dashes included:
+    /// `--output`, or `-o` for an option without a long form.
+    ///
     /// # Example
     ///
     /// ```
     /// use dynamic_cli::error::ParseError;
     ///
     /// let error = ParseError::MissingRequiredOptionParameter {
-    ///     option: "output".to_string(),
+    ///     option: "--output".to_string(),
     ///     discriminant: "csv".to_string(),
     ///     key: "file".to_string(),
     ///     suggestion: Some("Run --help export --output csv to see the required keys.".to_string()),
     /// };
     /// let msg = format!("{}", error);
-    /// assert!(msg.contains("file"));
+    /// assert!(msg.contains("Missing required parameter 'file' for option --output"));
     /// ```
     #[error(
-        "Missing required parameter '{key}' for option --{option} (discriminant '{discriminant}')"
+        "Missing required parameter '{key}' for option {option} (discriminant '{discriminant}')"
     )]
     MissingRequiredOptionParameter {
+        /// The flag, dashes included (`--output`, `-o`)
         option: String,
         discriminant: String,
         key: String,
@@ -446,23 +454,27 @@ pub enum ParseError {
     /// The token immediately after a repeatable option's flag did not
     /// match any entry in that option's `choices`.
     ///
+    /// `option` is the flag as the user types it, dashes included:
+    /// `--output`, or `-o` for an option without a long form.
+    ///
     /// # Example
     ///
     /// ```
     /// use dynamic_cli::error::ParseError;
     ///
     /// let error = ParseError::UnknownDiscriminant {
-    ///     option: "output".to_string(),
+    ///     option: "--output".to_string(),
     ///     value: "xml".to_string(),
     ///     valid_choices: vec!["csv".to_string(), "plot".to_string()],
     ///     suggestion: Some("Run --help export --output to see the valid kinds.".to_string()),
     /// };
     /// let msg = format!("{}", error);
-    /// assert!(msg.contains("xml"));
+    /// assert!(msg.contains("Unknown discriminant 'xml' for option --output"));
     /// ```
-    #[error("Unknown discriminant '{value}' for option --{option}. Valid choices: {}", 
+    #[error("Unknown discriminant '{value}' for option {option}. Valid choices: {}", 
         .valid_choices.join(", "))]
     UnknownDiscriminant {
+        /// The flag, dashes included (`--output`, `-o`)
         option: String,
         value: String,
         valid_choices: Vec<String>,
@@ -478,23 +490,27 @@ pub enum ParseError {
     /// occurrences (same discriminant, different values) are *not*
     /// rejected here; that stays the handler's responsibility.
     ///
+    /// `option` is the flag as the user types it, dashes included:
+    /// `--output`, or `-o` for an option without a long form.
+    ///
     /// # Example
     ///
     /// ```
     /// use dynamic_cli::error::ParseError;
     ///
     /// let error = ParseError::DuplicateOptionOccurrence {
-    ///     option: "output".to_string(),
+    ///     option: "--output".to_string(),
     ///     discriminant: "csv".to_string(),
     ///     params: vec![("file".to_string(), "results.csv".to_string())],
     ///     suggestion: Some("Remove one of the two identical --output csv occurrences.".to_string()),
     /// };
     /// let msg = format!("{}", error);
-    /// assert!(msg.contains("results.csv"));
+    /// assert!(msg.contains("Duplicate occurrence of --output csv"));
     /// ```
-    #[error("Duplicate occurrence of --{option} {discriminant} with identical parameters: {}", 
+    #[error("Duplicate occurrence of {option} {discriminant} with identical parameters: {}", 
         .params.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join(", "))]
     DuplicateOptionOccurrence {
+        /// The flag, dashes included (`--output`, `-o`)
         option: String,
         discriminant: String,
         params: Vec<(String, String)>,

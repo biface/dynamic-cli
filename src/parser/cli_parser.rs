@@ -621,16 +621,16 @@ impl<'a> CliParser<'a> {
             }
             .into());
         }
+        let flag = display_flag(option);
         let discriminant = args[*index].clone();
         if !option.choices.contains(&discriminant) {
             return Err(ParseError::UnknownDiscriminant {
-                option: option.name.clone(),
+                option: flag.clone(),
                 value: discriminant,
                 valid_choices: option.choices.clone(),
                 suggestion: Some(format!(
                     "Run --help {} {} to see the valid kinds.",
-                    self.definition.name,
-                    display_flag(option)
+                    self.definition.name, flag
                 )),
             }
             .into());
@@ -665,15 +665,13 @@ impl<'a> CliParser<'a> {
 
             let arg_def = param_defs.iter().find(|a| a.name == key).ok_or_else(|| {
                 ParseError::UnknownOptionParameter {
-                    option: option.name.clone(),
+                    option: flag.clone(),
                     discriminant: discriminant.clone(),
                     key: key.to_string(),
                     valid_keys: param_defs.iter().map(|a| a.name.clone()).collect(),
                     suggestion: Some(format!(
                         "Run --help {} {} {} to see the valid keys.",
-                        self.definition.name,
-                        display_flag(option),
-                        discriminant
+                        self.definition.name, flag, discriminant
                     )),
                 }
             })?;
@@ -688,14 +686,12 @@ impl<'a> CliParser<'a> {
         for arg_def in param_defs {
             if arg_def.required && !params.contains_key(&arg_def.name) {
                 return Err(ParseError::MissingRequiredOptionParameter {
-                    option: option.name.clone(),
+                    option: flag.clone(),
                     discriminant: discriminant.clone(),
                     key: arg_def.name.clone(),
                     suggestion: Some(format!(
                         "Run --help {} {} {} to see the required keys.",
-                        self.definition.name,
-                        display_flag(option),
-                        discriminant
+                        self.definition.name, flag, discriminant
                     )),
                 }
                 .into());
@@ -714,12 +710,12 @@ impl<'a> CliParser<'a> {
             ParsedValue::Repeated(occurrences) => {
                 if occurrences.contains(&occurrence) {
                     return Err(ParseError::DuplicateOptionOccurrence {
-                        option: option.name.clone(),
+                        option: flag.clone(),
                         discriminant: occurrence.discriminant.clone(),
                         params: occurrence.params.clone().into_iter().collect(),
                         suggestion: Some(format!(
-                            "Remove one of the two identical --{} {} occurrences.",
-                            option.name, discriminant
+                            "Remove one of the two identical {} {} occurrences.",
+                            flag, discriminant
                         )),
                     }
                     .into());
