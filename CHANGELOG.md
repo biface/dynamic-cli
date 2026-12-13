@@ -70,6 +70,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   end with `[global options]` when there are any. Option flags are
   listed long form first (`--loud, -l`, previously `-l, --loud`).
   `HelpFormatter` is unchanged; only the default rendering differs.
+- **Error hints point at item help**
+  ([#112](https://github.com/biface/dcli/issues/112)): the hint of a
+  parse error now names the item at fault, so it can be run as is:
+  `Run --help export --output csv to see the valid keys.`,
+  `Run --help export --output to see the valid kinds.`,
+  `Run --help process file for this argument.`,
+  `Run --help export --to for this option.` Hints name an option by
+  its flag (long, else short), no longer by its `name`. The hint of
+  `TooManyArguments` still points at the command.
+
 ### Fixed
 
 - **The REPL no longer drops repeatable options**

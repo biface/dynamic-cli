@@ -628,8 +628,9 @@ impl<'a> CliParser<'a> {
                 value: discriminant,
                 valid_choices: option.choices.clone(),
                 suggestion: Some(format!(
-                    "Run --help {} to see valid --{} kinds.",
-                    self.definition.name, option.name
+                    "Run --help {} {} to see the valid kinds.",
+                    self.definition.name,
+                    display_flag(option)
                 )),
             }
             .into());
@@ -669,8 +670,10 @@ impl<'a> CliParser<'a> {
                     key: key.to_string(),
                     valid_keys: param_defs.iter().map(|a| a.name.clone()).collect(),
                     suggestion: Some(format!(
-                        "Run --help {} to see valid keys for --{} {}.",
-                        self.definition.name, option.name, discriminant
+                        "Run --help {} {} {} to see the valid keys.",
+                        self.definition.name,
+                        display_flag(option),
+                        discriminant
                     )),
                 }
             })?;
@@ -689,8 +692,10 @@ impl<'a> CliParser<'a> {
                     discriminant: discriminant.clone(),
                     key: arg_def.name.clone(),
                     suggestion: Some(format!(
-                        "Run --help {} to see required keys for --{} {}.",
-                        self.definition.name, option.name, discriminant
+                        "Run --help {} {} {} to see the required keys.",
+                        self.definition.name,
+                        display_flag(option),
+                        discriminant
                     )),
                 }
                 .into());
