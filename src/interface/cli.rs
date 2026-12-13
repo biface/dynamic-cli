@@ -649,6 +649,7 @@ mod tests {
     use crate::config::schema::{
         ArgumentDefinition, ArgumentType, CommandDefinition, OptionDefinition,
     };
+    use crate::error::ParseError;
 
     // Test context
     #[derive(Default)]
@@ -1694,5 +1695,110 @@ mod tests {
             .unwrap();
         assert_eq!(outcome.lines_succeeded, 2);
         assert_eq!(*seen.lock().unwrap(), vec![Some("true".to_string()), None]);
+    }
+
+    // ------------------------------------------------------------------
+    // Flags and hints in parse errors (#112)
+    // ------------------------------------------------------------------
+
+    /// Options named differently from their flags (`target` is `--to`,
+    /// `output` is `--out`, `level` is `-x` only): an error or a hint built
+    /// from the name instead of the flag would show a flag that does not
+    /// exist.
+    const HINTS_YAML: &str = r#"
+metadata: { version: "1.0.0", prompt: "hints", prompt_suffix: " > " }
+commands:
+  - name: export
+    description: "Export rows"
+    required: false
+    arguments:
+      - { name: file, arg_type: string, required: true, description: "Output file" }
+    options:
+      - { name: target, long: to, option_type: string, required: true, description: "Destination" }
+      - name: output
+        long: out
+        option_type: string
+        repeatable: true
+        description: "Output format"
+        choices: [csv, json]
+        option_parameters:
+          csv:
+            - { name: delimiter, arg_type: string, required: true, description: "Field delimiter" }
+          json: []
+    implementation: export_handler
+  - name: tag
+    description: "Tag a row"
+    required: false
+    arguments: []
+    options:
+      - { name: level, short: x, option_type: string, required: true, description: "Tag level" }
+    implementation: tag_handler
+"#;
+
+    fn hints_config() -> crate::config::schema::CommandsConfig {
+        let config = crate::config::load_yaml(HINTS_YAML).unwrap();
+        crate::config::validate_config(&config).unwrap();
+        config
+    }
+
+    fn hints_registry(config: &crate::config::schema::CommandsConfig) -> CommandRegistry {
+        let mut registry = CommandRegistry::new();
+        for command in &config.commands {
+            registry
+                .register_sync(
+                    command.clone(),
+                    Box::new(TestHandler {
+                        name: command.name.clone(),
+                    }),
+                )
+                .unwrap();
+        }
+        registry
+    }
+
+    /// The suggestion of the parse errors that carry one
+    fn hint_of(error: &DynamicCliError) -> String {
+        match error {
+            DynamicCliError::Parse(
+                ParseError::MissingArgument { suggestion, .. }
+                | ParseError::MissingOption { suggestion, .. }
+                | ParseError::UnknownDiscriminant { suggestion, .. }
+                | ParseError::UnknownOptionParameter { suggestion, .. }
+                | ParseError::MissingRequiredOptionParameter { suggestion, .. },
+            ) => suggestion.clone().expect("hint"),
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    /// Error of a command line, through the CLI and through the REPL
+    /// parser, which must agree
+    fn errors_of(line: &str) -> DynamicCliError {
+        let config = hints_config();
+        let args: Vec<String> = line.split_whitespace().map(String::from).collect();
+
+        let cli = CliInterface::new(hints_registry(&config), Box::new(TestContext::default()))
+            .run(args)
+            .unwrap_err();
+
+        let registry = hints_registry(&config);
+        let repl = crate::parser::ReplParser::new(&registry)
+            .parse_line_typed(line)
+            .unwrap_err();
+
+        assert_eq!(cli.to_string(), repl.to_string(), "line: {line}");
+        assert_eq!(hint_of(&cli), hint_of(&repl), "line: {line}");
+        cli
+    }
+
+    #[test]
+    fn test_missing_option_displays_the_flag_as_declared() {
+        assert_eq!(
+            errors_of("export f").to_string(),
+            "Missing required option: --to for command 'export'"
+        );
+        assert_eq!(
+            errors_of("tag").to_string(),
+            "Missing required option: -x for command 'tag'"
+        );
     }
 }
