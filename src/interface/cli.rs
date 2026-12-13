@@ -1702,9 +1702,9 @@ mod tests {
     // ------------------------------------------------------------------
 
     /// Options named differently from their flags (`target` is `--to`,
-    /// `output` is `--out`, `level` is `-x` only): an error or a hint built
-    /// from the name instead of the flag would show a flag that does not
-    /// exist.
+    /// `output` is `--out`, `level` is `-x` only, `mark` is `-m` only): an
+    /// error or a hint built from the name instead of the flag would show
+    /// a flag that does not exist.
     const HINTS_YAML: &str = r#"
 metadata: { version: "1.0.0", prompt: "hints", prompt_suffix: " > " }
 commands:
@@ -1732,6 +1732,16 @@ commands:
     arguments: []
     options:
       - { name: level, short: x, option_type: string, required: true, description: "Tag level" }
+      - name: mark
+        short: m
+        option_type: string
+        repeatable: true
+        description: "Tag mark"
+        choices: [warn, note]
+        option_parameters:
+          warn:
+            - { name: reason, arg_type: string, required: true, description: "Why" }
+          note: []
     implementation: tag_handler
 "#;
 
@@ -1764,7 +1774,8 @@ commands:
                 | ParseError::MissingOption { suggestion, .. }
                 | ParseError::UnknownDiscriminant { suggestion, .. }
                 | ParseError::UnknownOptionParameter { suggestion, .. }
-                | ParseError::MissingRequiredOptionParameter { suggestion, .. },
+                | ParseError::MissingRequiredOptionParameter { suggestion, .. }
+                | ParseError::DuplicateOptionOccurrence { suggestion, .. },
             ) => suggestion.clone().expect("hint"),
             other => panic!("unexpected error: {other:?}"),
         }
@@ -1886,6 +1897,89 @@ commands:
         assert_eq!(
             errors_of("tag").to_string(),
             "Missing required option: -x for command 'tag'"
+        );
+    }
+
+    /// The `option` field of the errors raised inside a repeatable option
+    fn option_of(error: &DynamicCliError) -> &str {
+        match error {
+            DynamicCliError::Parse(
+                ParseError::UnknownDiscriminant { option, .. }
+                | ParseError::UnknownOptionParameter { option, .. }
+                | ParseError::MissingRequiredOptionParameter { option, .. }
+                | ParseError::DuplicateOptionOccurrence { option, .. },
+            ) => option,
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_repeatable_option_errors_display_the_flag_as_declared() {
+        let cases = [
+            (
+                "export f --to a --out xml",
+                "--out",
+                "Unknown discriminant 'xml' for option --out. Valid choices: csv, json",
+            ),
+            (
+                "export f --to a --out csv sep=;",
+                "--out",
+                "Unknown parameter 'sep' for option --out (discriminant 'csv'). \
+                 Valid keys: delimiter",
+            ),
+            (
+                "export f --to a --out csv",
+                "--out",
+                "Missing required parameter 'delimiter' for option --out \
+                 (discriminant 'csv')",
+            ),
+            (
+                "export f --to a --out csv delimiter=, --out csv delimiter=,",
+                "--out",
+                "Duplicate occurrence of --out csv with identical parameters: \
+                 delimiter=,",
+            ),
+            (
+                "tag -x a -m bad",
+                "-m",
+                "Unknown discriminant 'bad' for option -m. Valid choices: warn, note",
+            ),
+            (
+                "tag -x a -m warn why=x",
+                "-m",
+                "Unknown parameter 'why' for option -m (discriminant 'warn'). \
+                 Valid keys: reason",
+            ),
+            (
+                "tag -x a -m warn",
+                "-m",
+                "Missing required parameter 'reason' for option -m (discriminant 'warn')",
+            ),
+            (
+                "tag -x a -m warn reason=x -m warn reason=x",
+                "-m",
+                "Duplicate occurrence of -m warn with identical parameters: reason=x",
+            ),
+        ];
+
+        for (line, flag, message) in cases {
+            let error = errors_of(line);
+            assert_eq!(option_of(&error), flag, "line: {line}");
+            assert_eq!(error.to_string(), message, "line: {line}");
+        }
+    }
+
+    #[test]
+    fn test_duplicate_occurrence_hint_names_the_flag() {
+        assert_eq!(
+            hint_of(&errors_of(
+                "export f --to a --out csv delimiter=, --out csv delimiter=,"
+            )),
+            "Remove one of the two identical --out csv occurrences."
+        );
+        assert_eq!(
+            hint_of(&errors_of("tag -x a -m note -m note")),
+            "Remove one of the two identical -m note occurrences."
         );
     }
 

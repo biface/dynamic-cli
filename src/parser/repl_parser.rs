@@ -1073,7 +1073,7 @@ mod tests {
                 value,
                 ..
             })) => {
-                assert_eq!(option, "model");
+                assert_eq!(option, "--model");
                 assert_eq!(value, "reaction");
             }
             other => panic!("Expected UnknownDiscriminant, got {:?}", other),

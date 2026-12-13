@@ -137,6 +137,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   Migration: code that builds this error, or matches on its `option`
   field, must use the flag with its dashes instead of the bare name.
+- **Errors on repeatable options hold the flag as declared**
+  ([#119](https://github.com/biface/dcli/issues/119)): the `option`
+  field of `ParseError::UnknownDiscriminant`, `UnknownOptionParameter`,
+  `MissingRequiredOptionParameter` and `DuplicateOptionOccurrence` is
+  now the flag with its dashes (`--out`, `-m`), and their messages no
+  longer add `--`. They used to print the option's `name`, a flag that
+  does not exist when the `name` differs from the long flag (`--output`
+  for an option declared `long: out`), and `--m` for an option with only
+  a short flag. The hint of `DuplicateOptionOccurrence` names the flag
+  too.
+
+  Migration: code that builds these errors, or matches on their
+  `option` field, must use the flag with its dashes instead of the bare
+  name.
 
 ### Maintenance
 
