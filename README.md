@@ -20,6 +20,8 @@ A powerful Rust framework for creating configurable CLI and REPL applications vi
 - **📝 Configuration-Driven** : Define commands, arguments and options in YAML/JSON
 - **🔄 CLI, REPL & Batch Modes** : Command-line, interactive, and scripted batch execution
 - **🔗 Command Chaining** : Chain multiple commands in one invocation, with per-command `continue_on_failure` / `requires_success` policy
+- **🌐 Global Options** : Options that apply to every command of a line and cannot be overridden by a command
+- **❓ Granular Help** : Help down to a single argument, option, discriminant or key, and error hints that point at it
 - **⌨️ Multi-line REPL Input** : End a line with `\` to continue a command across several REPL lines, shell-style
 - **🛡️ Handler/Config Consistency Checks** : Handlers can declare their `continue_on_failure` expectation, checked at registration time
 - **✅ Automatic Validation** : Built-in type checking and constraint validation
@@ -40,14 +42,14 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-dynamic-cli = "0.10.0"
+dynamic-cli = "0.11.0"
 
 # Optional — sandboxed WASM plugins (see Plugin System below)
-# dynamic-cli = { version = "0.10.0", features = ["wasm-plugins"] }
+# dynamic-cli = { version = "0.11.0", features = ["wasm-plugins"] }
 ```
 
-> **Upgrading from 0.9.x?** Cargo treats a `0.x` minor bump as a
-> semver-incompatible change, so `cargo update` alone won't pull `0.10.0`
+> **Upgrading from 0.10.x?** Cargo treats a `0.x` minor bump as a
+> semver-incompatible change, so `cargo update` alone won't pull `0.11.0`
 > in — bump the version requirement explicitly. This release contains
 > breaking changes and requires Rust 1.88 or later: see the *Breaking*
 > sections of [`CHANGELOG.md`](CHANGELOG.md) for each change and its
@@ -154,6 +156,50 @@ Available commands:
   greet [name] - Greet someone
 myapp > :quit
 ```
+
+**Global options** (v0.11.0+,
+[DD-034](https://github.com/biface/dcli/issues/105)) — options declared in
+`global_options` apply to every command of a line, chained commands
+included, and no command can override them. They may appear anywhere on
+the line; handlers read them with `ParsedArgs::get_global()`. Launched
+with global options only, the application opens the REPL with those
+values for the whole session. With a `--verbose` global option:
+
+```bash
+$ myapp --verbose greet Alice     # CLI, verbose
+$ myapp greet Alice --verbose     # same thing
+$ myapp --verbose                 # REPL, verbose for the whole session
+```
+
+See the [Global Options](https://github.com/biface/dcli/wiki/Syntax-Reference#global-options)
+section of the wiki's syntax reference.
+
+**Granular help** (v0.11.0+,
+[DD-033](https://github.com/biface/dcli/issues/104)) — command help shows
+what the configuration declares (required items, choices, validation
+rules, global options), and `--help <command> <item>...` describes one
+argument, option, discriminant or key. Error hints name the item at
+fault:
+
+```bash
+$ myapp --help greet --loud
+greet --loud — Use uppercase
+
+USAGE:
+    greet --loud
+
+DETAILS:
+    flags       --loud, -l
+    type        bool
+    required    no
+
+$ myapp greet
+Error: Missing required argument: name for command 'greet'
+  ℹ Run --help greet name for this argument.
+```
+
+See the wiki's [Help](https://github.com/biface/dcli/wiki/Help) page,
+which also covers custom formatters (`HelpTarget`, `format_item()`).
 
 **REPL directives** (v0.10.0+,
 [DA-030](https://github.com/biface/dcli/issues/92)) — framework actions start with
@@ -269,7 +315,7 @@ Static and WASM plugins, and directly-registered handlers, all coexist in
 the same application — the YAML configuration remains the single source of
 truth for command definitions either way.
 
-**[Full Plugin Guide →](https://github.com/biface/dcli/wiki/PLUGIN_GUIDE)** (wiki) — the builtin plugins,
+**[Full Plugin Guide →](https://github.com/biface/dcli/wiki/Plugin-Guide)** (wiki) — the builtin plugins,
 the complete WASM ABI contract for third-party plugin authors, a worked
 example, and the architecture decision behind it
 ([DA-021](https://github.com/biface/dcli/issues/10)).
@@ -280,6 +326,7 @@ example, and the architecture decision behind it
 
 - **[API Reference](https://docs.rs/dynamic-cli)** - Complete API documentation
 - **[Configuration Syntax Reference](https://github.com/biface/dcli/wiki/Syntax-Reference)** - Structure of the configuration file (wiki)
+- **[Help](https://github.com/biface/dcli/wiki/Help)** - Application, command and item help, error hints, custom formatters (wiki)
 - **[Plugin Guide](https://github.com/biface/dcli/wiki/Plugin-Guide)** - Static, builtin and WASM plugins (wiki)
 - **[REPL Directives](https://github.com/biface/dcli/wiki/REPL-Directives)** - `:help`, `:load`, `:quit`, `:exit` and how to rename them (wiki)
 - **[Examples](examples/README.md)** - Working examples and code samples
@@ -458,4 +505,4 @@ If you find dynamic-cli useful, please:
 - 📢 **Share** it with others who might find it useful
 - 📝 **Write** a blog post or tutorial!
 
-**Last updated**: 2026-08-23
+**Last updated**: 2026-12-13
