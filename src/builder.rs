@@ -48,7 +48,7 @@ use crate::config::validator::validate_config;
 use crate::context::ExecutionContext;
 use crate::error::{ConfigError, DynamicCliError, Result};
 use crate::executor::{AsyncCommandHandler, CommandHandler};
-use crate::help::{command_help_footer, DefaultHelpFormatter, HelpFormatter};
+use crate::help::{command_help_footer, render_help_path, DefaultHelpFormatter, HelpFormatter};
 use crate::interface::{CliInterface, ReplInterface};
 use crate::parser::globals::GlobalValues;
 use crate::plugin::Plugin;
@@ -782,41 +782,44 @@ impl CliApp {
     /// ```
     pub fn run_cli(self, args: Vec<String>) -> Result<()> {
         // Intercept --help before command dispatch.
-        match args.as_slice() {
-            [flag] if flag == "--help" => {
-                print!("{}", self.render_cli_help(None));
+        if let Some((flag, path)) = args.split_first() {
+            if flag == "--help" {
+                let words: Vec<&str> = path.iter().map(String::as_str).collect();
+                print!("{}", self.render_cli_help(&words));
                 return Ok(());
             }
-            [flag, command] if flag == "--help" => {
-                print!("{}", self.render_cli_help(Some(command)));
-                return Ok(());
-            }
-            _ => {}
         }
 
         let cli = CliInterface::new(self.registry, self.context);
         cli.run(args)
     }
 
-    /// Render the CLI help: the application help followed by the line on
-    /// `--help <command>`, or the help of `command`.
+    /// Render the CLI help for the words after `--help`.
+    ///
+    /// | Input                         | Output                                   |
+    /// |-------------------------------|------------------------------------------|
+    /// | `--help`                      | Application help, then the line on `--help <command>` |
+    /// | `--help <command>`            | Help of the command                      |
+    /// | `--help <command> <item>...`  | Help of one argument, option, discriminant or key |
+    /// | `--help <global option>`      | Help of a global option                  |
+    ///
+    /// A path that names nothing prints the offending word and what was
+    /// expected in its place.
     ///
     /// Uses the supplied formatter, or [`DefaultHelpFormatter`] when none
     /// was supplied. `DefaultHelpFormatter` is a unit struct: the fallback
     /// costs no allocation and is only built when help is requested.
-    fn render_cli_help(&self, command: Option<&str>) -> String {
+    fn render_cli_help(&self, words: &[&str]) -> String {
         let default_formatter = DefaultHelpFormatter::new();
         let formatter: &dyn HelpFormatter =
             self.help_formatter.as_deref().unwrap_or(&default_formatter);
 
-        match command {
-            Some(cmd) => formatter.format_command(&self.config, cmd),
-            None => {
-                let mut out = formatter.format_app(&self.config);
-                out.push_str(&command_help_footer("Run with", "--help <command>"));
-                out
-            }
+        if words.is_empty() {
+            let mut out = formatter.format_app(&self.config);
+            out.push_str(&command_help_footer("Run with", "--help <command>"));
+            return out;
         }
+        render_help_path(formatter, &self.config, words)
     }
 
     /// Run a batch of command lines read from a file (#41).
@@ -1752,7 +1755,7 @@ mod tests {
     fn test_render_cli_help_app_ends_with_cli_footer() {
         colored::control::set_override(false);
         let app = build_help_app();
-        let out = app.render_cli_help(None);
+        let out = app.render_cli_help(&[]);
 
         assert_eq!(
             out,
@@ -1767,7 +1770,7 @@ mod tests {
     fn test_render_cli_help_command_has_no_footer() {
         colored::control::set_override(false);
         let app = build_help_app();
-        let out = app.render_cli_help(Some("test"));
+        let out = app.render_cli_help(&["test"]);
 
         assert_eq!(
             out,
@@ -1802,9 +1805,179 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            app.render_cli_help(None),
+            app.render_cli_help(&[]),
             "APP\n\nRun with '--help <command>' for more information on a command.\n"
         );
-        assert_eq!(app.render_cli_help(Some("x")), "CMD x\n");
+        assert_eq!(app.render_cli_help(&["x"]), "CMD x\n");
+    }
+
+    // ------------------------------------------------------------------
+    // Item help: --help <command> <item>...
+    // ------------------------------------------------------------------
+
+    fn item_app(formatter: Option<Box<dyn HelpFormatter>>) -> CliApp {
+        let mut builder = CliBuilder::new()
+            .config(crate::help::item_fixture::config())
+            .context(Box::new(TestContext::default()));
+        for implementation in ["add_handler", "import_handler"] {
+            builder = builder.register_sync_handler(
+                implementation,
+                Box::new(TestHandler {
+                    name: implementation.to_string(),
+                }),
+            );
+        }
+        if let Some(formatter) = formatter {
+            builder = builder.help_formatter(formatter);
+        }
+        builder.build().unwrap()
+    }
+
+    #[test]
+    fn test_render_cli_help_reaches_every_item() {
+        use crate::help::HelpTarget;
+
+        colored::control::set_override(false);
+        let app = item_app(None);
+        let config = &app.config;
+        let add = &config.commands[0];
+        let import = &config.commands[1];
+        let notify = &add.options[2];
+        let level = &config.global_options[0];
+        let fmt = DefaultHelpFormatter::new();
+
+        let cases: Vec<(&[&str], HelpTarget<'_>)> = vec![
+            (
+                &["import", "limit"],
+                HelpTarget::Argument {
+                    command: import,
+                    argument: &import.arguments[1],
+                },
+            ),
+            (
+                &["new", "-p"],
+                HelpTarget::Option {
+                    command: add,
+                    option: &add.options[0],
+                },
+            ),
+            (
+                &["--level"],
+                HelpTarget::GlobalOption {
+                    command: None,
+                    option: level,
+                },
+            ),
+            (
+                &["add", "-l"],
+                HelpTarget::GlobalOption {
+                    command: Some(add),
+                    option: level,
+                },
+            ),
+            (
+                &["add", "--notify", "webhook"],
+                HelpTarget::Discriminant {
+                    command: Some(add),
+                    option: notify,
+                    discriminant: "webhook",
+                },
+            ),
+            (
+                &["add", "--notify", "webhook", "url"],
+                HelpTarget::Parameter {
+                    command: Some(add),
+                    option: notify,
+                    discriminant: "webhook",
+                    parameter: &notify.option_parameters["webhook"][0],
+                },
+            ),
+        ];
+        for (words, target) in cases {
+            assert_eq!(
+                app.render_cli_help(words),
+                fmt.format_item(config, &target),
+                "{words:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_render_cli_help_command_by_alias_unchanged() {
+        colored::control::set_override(false);
+        let app = item_app(None);
+        assert_eq!(
+            app.render_cli_help(&["new"]),
+            DefaultHelpFormatter::new().format_command(&app.config, "new")
+        );
+    }
+
+    #[test]
+    fn test_render_cli_help_unknown_command_goes_to_format_command() {
+        colored::control::set_override(false);
+        let app = item_app(None);
+        let expected = DefaultHelpFormatter::new().format_command(&app.config, "ghost");
+        assert_eq!(app.render_cli_help(&["ghost"]), expected);
+        assert_eq!(app.render_cli_help(&["ghost", "--priority"]), expected);
+    }
+
+    #[test]
+    fn test_render_cli_help_unresolved_at_each_level() {
+        colored::control::set_override(false);
+        let app = item_app(None);
+        let cases: [(&[&str], &str); 5] = [
+            (
+                &["--foo"],
+                "Unknown item: '--foo'\n\nAvailable: add, import, --level, -l\n",
+            ),
+            (
+                &["add", "--foo"],
+                "Unknown item: '--foo' after 'add'\n\n\
+                 Available: title, --priority, -p, --urgent, --notify, --level, -l\n",
+            ),
+            (
+                &["add", "--notify", "sms"],
+                "Unknown item: 'sms' after 'add --notify'\n\nAvailable: email, webhook\n",
+            ),
+            (
+                &["add", "--notify", "webhook", "secret"],
+                "Unknown item: 'secret' after 'add --notify webhook'\n\n\
+                 Available: url, token\n",
+            ),
+            (
+                &["add", "--priority", "low"],
+                "Unknown item: 'low' after 'add --priority'\n\n\
+                 Nothing follows 'add --priority'.\n",
+            ),
+        ];
+        for (words, expected) in cases {
+            assert_eq!(app.render_cli_help(words), expected, "{words:?}");
+        }
+    }
+
+    #[test]
+    fn test_run_cli_help_item_is_ok() {
+        let app = item_app(None);
+        let args = ["--help", "add", "--notify", "webhook", "token"];
+        assert!(app
+            .run_cli(args.iter().map(|a| a.to_string()).collect())
+            .is_ok());
+    }
+
+    #[test]
+    fn test_render_cli_help_item_falls_back_without_format_item() {
+        struct Plain;
+        impl HelpFormatter for Plain {
+            fn format_app(&self, _: &CommandsConfig) -> String {
+                "APP\n".to_string()
+            }
+            fn format_command(&self, _: &CommandsConfig, command: &str) -> String {
+                format!("CMD {command}\n")
+            }
+        }
+
+        let app = item_app(Some(Box::new(Plain)));
+        assert_eq!(app.render_cli_help(&["new", "--priority"]), "CMD add\n");
+        assert_eq!(app.render_cli_help(&["add", "--level"]), "APP\n");
     }
 }

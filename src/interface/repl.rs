@@ -47,7 +47,7 @@ use crate::config::directive::{
 use crate::config::schema::CommandsConfig;
 use crate::context::ExecutionContext;
 use crate::error::{display_error, DynamicCliError, ExecutionError, ParseError, Result};
-use crate::help::{command_help_footer, DefaultHelpFormatter, HelpFormatter};
+use crate::help::{command_help_footer, render_help_path, DefaultHelpFormatter, HelpFormatter};
 use crate::parser::{ParsedArgs, ReplParser};
 use crate::registry::CommandRegistry;
 
@@ -319,8 +319,10 @@ impl Validator for DcliHelper {}
 /// `quit` typed without `:` is an ordinary command; when the application
 /// has no such command, the error suggests the matching directive.
 ///
-/// `--help`, `-h`, `--help <command>` and `<command> --help` are also
-/// intercepted and rendered like `:help`.
+/// `--help` and `-h` are also intercepted: alone or after a command
+/// (`<command> --help`) they render like `:help`; followed by a command
+/// they may also name one of its items (`--help add --priority`), or a
+/// global option (`--help --verbose`), which `:help` does not take.
 ///
 /// # History
 ///
@@ -625,23 +627,45 @@ impl ReplInterface {
         })
     }
 
+    /// Render the help asked for by the words after `--help` / `-h`.
+    ///
+    /// A single word naming a command renders as
+    /// [`render_help`][Self::render_help] does; more words name an item of
+    /// the command, or a global option (see
+    /// [`try_handle_help`][Self::try_handle_help]). `words` is not empty.
+    /// Returns `None` without a configuration.
+    fn render_help_path(&self, words: &[&str]) -> Option<String> {
+        let config = self.config.as_deref()?;
+        let default_formatter = DefaultHelpFormatter::new();
+        let formatter: &dyn HelpFormatter =
+            self.help_formatter.as_deref().unwrap_or(&default_formatter);
+        Some(render_help_path(formatter, config, words))
+    }
+
     /// Try to handle a `--help` / `-h` request.
     ///
     /// Returns `Some(output)` when the line is a help request and a
     /// configuration is available, `None` otherwise (normal command
-    /// processing continues). Rendering goes through
-    /// [`render_help`][Self::render_help].
+    /// processing continues). The application help goes through
+    /// [`render_help`][Self::render_help], the rest through
+    /// [`render_help_path`][Self::render_help_path].
     ///
     /// Recognized patterns (case-sensitive):
     ///
-    /// | Input              | Output                    |
-    /// |--------------------|---------------------------|
-    /// | `--help`           | Application-level help    |
-    /// | `-h`               | Application-level help    |
-    /// | `--help <command>` | Per-command help          |
-    /// | `-h <command>`     | Per-command help          |
-    /// | `<command> --help` | Per-command help          |
-    /// | `<command> -h`     | Per-command help          |
+    /// | Input                         | Output                    |
+    /// |-------------------------------|---------------------------|
+    /// | `--help`                      | Application-level help    |
+    /// | `-h`                          | Application-level help    |
+    /// | `--help <command>`            | Per-command help          |
+    /// | `-h <command>`                | Per-command help          |
+    /// | `--help <command> <item>...`  | Help of one argument, option, discriminant or key |
+    /// | `-h <command> <item>...`      | Same                      |
+    /// | `--help <global option>`      | Help of a global option   |
+    /// | `-h <global option>`          | Same                      |
+    /// | `<command> --help`            | Per-command help          |
+    /// | `<command> -h`                | Per-command help          |
+    ///
+    /// The `:help` directive is not handled here and takes a command only.
     fn try_handle_help(&self, line: &str) -> Option<String> {
         let trimmed = line.trim();
 
@@ -653,9 +677,9 @@ impl ReplInterface {
             .strip_prefix("--help ")
             .or_else(|| trimmed.strip_prefix("-h "))
         {
-            let cmd = rest.trim();
-            if !cmd.is_empty() {
-                return self.render_help(Some(cmd));
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            if !words.is_empty() {
+                return self.render_help_path(&words);
             }
         }
 
@@ -3281,5 +3305,176 @@ mod tests {
 
         repl.execute_line("probe").unwrap();
         assert_eq!(globals_received(&repl), vec![(None, some("strict"))]);
+    }
+
+    // ── Item help (#111) ─────────────────────────────────────────────────────
+
+    fn item_repl(formatter: Option<Box<dyn HelpFormatter>>) -> ReplInterface {
+        repl_with(Some(crate::help::item_fixture::config()), formatter)
+    }
+
+    #[test]
+    fn test_try_handle_help_reaches_every_item() {
+        use crate::help::HelpTarget;
+
+        colored::control::set_override(false);
+        let repl = item_repl(None);
+        let config = repl.config.as_deref().unwrap();
+        let add = &config.commands[0];
+        let import = &config.commands[1];
+        let notify = &add.options[2];
+        let level = &config.global_options[0];
+        let fmt = DefaultHelpFormatter::new();
+
+        let cases = [
+            (
+                "--help import limit",
+                HelpTarget::Argument {
+                    command: import,
+                    argument: &import.arguments[1],
+                },
+            ),
+            (
+                "-h new --priority",
+                HelpTarget::Option {
+                    command: add,
+                    option: &add.options[0],
+                },
+            ),
+            (
+                "--help -l",
+                HelpTarget::GlobalOption {
+                    command: None,
+                    option: level,
+                },
+            ),
+            (
+                "--help add --level",
+                HelpTarget::GlobalOption {
+                    command: Some(add),
+                    option: level,
+                },
+            ),
+            (
+                "--help add --notify email",
+                HelpTarget::Discriminant {
+                    command: Some(add),
+                    option: notify,
+                    discriminant: "email",
+                },
+            ),
+            (
+                "  -h   add --notify email to  ",
+                HelpTarget::Parameter {
+                    command: Some(add),
+                    option: notify,
+                    discriminant: "email",
+                    parameter: &notify.option_parameters["email"][0],
+                },
+            ),
+        ];
+        for (line, target) in cases {
+            assert_eq!(
+                repl.try_handle_help(line),
+                Some(fmt.format_item(config, &target)),
+                "line: {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_try_handle_help_unresolved_item() {
+        colored::control::set_override(false);
+        let repl = item_repl(None);
+        assert_eq!(
+            repl.try_handle_help("--help add --notify sms"),
+            Some("Unknown item: 'sms' after 'add --notify'\n\nAvailable: email, webhook\n".into())
+        );
+        // An unknown command still goes to `format_command`.
+        let config = repl.config.as_deref().unwrap();
+        assert_eq!(
+            repl.try_handle_help("-h ghost --priority"),
+            Some(DefaultHelpFormatter::new().format_command(config, "ghost"))
+        );
+    }
+
+    #[test]
+    fn test_command_help_suffix_forms_unchanged() {
+        // `<command> ... --help` keeps showing the command help.
+        colored::control::set_override(false);
+        let repl = item_repl(None);
+        let config = repl.config.as_deref().unwrap();
+        let expected = Some(DefaultHelpFormatter::new().format_command(config, "add"));
+        assert_eq!(repl.try_handle_help("add --notify --help"), expected);
+        assert_eq!(repl.try_handle_help("add -p -h"), expected);
+    }
+
+    #[test]
+    fn test_execute_line_item_help() {
+        let mut repl = item_repl(None);
+        assert!(repl
+            .execute_line("--help add --notify webhook token")
+            .is_ok());
+        assert!(repl.execute_line("--help add --nope").is_ok());
+    }
+
+    #[test]
+    fn test_directive_help_takes_no_item() {
+        // `:help` keeps its v0.10.0 usage: one command at most, no item.
+        colored::control::set_override(false);
+        let mut repl = item_repl(None);
+        let config = repl.config.as_deref().unwrap();
+        let fmt = DefaultHelpFormatter::new();
+
+        // A single word is a command name, even when it is a global flag.
+        assert_eq!(
+            repl.render_help(Some("--level")),
+            Some(fmt.format_command(config, "--level"))
+        );
+        assert_ne!(
+            repl.render_help(Some("--level")),
+            repl.try_handle_help("--help --level")
+        );
+        assert_eq!(
+            repl.render_help(Some("new")),
+            Some(fmt.format_command(config, "new"))
+        );
+
+        let error = repl.handle_line(":help add --priority").unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("`:help` takes at most one command"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn test_try_handle_help_item_falls_back_without_format_item() {
+        struct Plain;
+        impl HelpFormatter for Plain {
+            fn format_app(&self, _: &CommandsConfig) -> String {
+                "APP".to_string()
+            }
+            fn format_command(&self, _: &CommandsConfig, command: &str) -> String {
+                format!("CMD {command}")
+            }
+        }
+
+        let repl = item_repl(Some(Box::new(Plain)));
+        assert_eq!(
+            repl.try_handle_help("--help add --notify webhook url"),
+            Some("CMD add".to_string())
+        );
+        assert_eq!(
+            repl.try_handle_help("--help --level"),
+            Some("APP".to_string())
+        );
+    }
+
+    #[test]
+    fn test_try_handle_help_path_without_config() {
+        let repl = repl_with(None, None);
+        assert!(repl.try_handle_help("--help add --priority").is_none());
     }
 }

@@ -48,6 +48,7 @@ use crate::config::schema::{
     ArgumentDefinition, ArgumentType, CommandDefinition, CommandsConfig, OptionDefinition,
     ValidationRule,
 };
+use crate::config::walk::{resolve_item, Position, Unresolved};
 use colored::Colorize;
 
 // ============================================================================
@@ -1168,6 +1169,105 @@ fn directive_section(directives: &[DirectiveDefinition], styled: bool) -> String
         } else {
             out.push_str(&format!("    {}  {}{}\n", usage, def.description, aliases));
         }
+    }
+    out
+}
+
+// ============================================================================
+// Help path (interfaces)
+// ============================================================================
+
+/// Render the help asked for by the words after `--help`.
+///
+/// Shared by the CLI and the REPL. The words are resolved by the internal
+/// walk of the command structure (item reading), then:
+///
+/// - no word: the application help, [`HelpFormatter::format_app`];
+/// - a command, by name or alias: [`HelpFormatter::format_command`] with
+///   the word as typed, as before item help existed;
+/// - an item: [`HelpFormatter::format_item`];
+/// - a first word that names nothing and is not a flag: still
+///   [`HelpFormatter::format_command`], which reports an unknown command
+///   its own way;
+/// - any other word that names nothing: [`unresolved_message`].
+pub(crate) fn render_help_path(
+    formatter: &dyn HelpFormatter,
+    config: &CommandsConfig,
+    words: &[&str],
+) -> String {
+    let position = match resolve_item(config, words) {
+        Ok(position) => position,
+        Err(unresolved) if unresolved.index == 0 && !unresolved.word.starts_with('-') => {
+            return formatter.format_command(config, &unresolved.word);
+        }
+        Err(unresolved) => return unresolved_message(words, &unresolved),
+    };
+
+    let target = match position {
+        Position::Root => return formatter.format_app(config),
+        // A command is only reached by the first word.
+        Position::Command(_) => return formatter.format_command(config, words[0]),
+        Position::Argument { command, argument } => HelpTarget::Argument { command, argument },
+        Position::Option { command, option } => HelpTarget::Option { command, option },
+        Position::GlobalOption { command, option } => HelpTarget::GlobalOption { command, option },
+        Position::Discriminant {
+            command,
+            option,
+            discriminant,
+        } => HelpTarget::Discriminant {
+            command: declaring(command, option),
+            option,
+            discriminant,
+        },
+        Position::Parameter {
+            command,
+            option,
+            discriminant,
+            parameter,
+        } => HelpTarget::Parameter {
+            command: declaring(command, option),
+            option,
+            discriminant,
+            parameter,
+        },
+    };
+    formatter.format_item(config, &target)
+}
+
+/// The command that declares `option`: the walk keeps the command the
+/// option was given in, which is not its owner for a global option.
+fn declaring<'a>(
+    command: Option<&'a CommandDefinition>,
+    option: &OptionDefinition,
+) -> Option<&'a CommandDefinition> {
+    command.filter(|c| c.options.iter().any(|o| std::ptr::eq(o, option)))
+}
+
+/// Message for a help path that names nothing, e.g.
+///
+/// ```text
+/// Unknown item: '--foo' after 'add'
+///
+/// Available: title, --priority, -p, --notify
+/// ```
+///
+/// After an item nothing can follow (an argument, a scalar option, a key),
+/// the last line reads `Nothing follows 'add --priority'.` instead.
+fn unresolved_message(words: &[&str], unresolved: &Unresolved) -> String {
+    let before = words[..unresolved.index].join(" ");
+    let mut out = format!("{} '{}'", "Unknown item:".red().bold(), unresolved.word);
+    if !before.is_empty() {
+        out.push_str(&format!(" after '{before}'"));
+    }
+    out.push('\n');
+
+    if !unresolved.candidates.is_empty() {
+        out.push_str(&format!(
+            "\nAvailable: {}\n",
+            unresolved.candidates.join(", ")
+        ));
+    } else if !before.is_empty() {
+        out.push_str(&format!("\nNothing follows '{before}'.\n"));
     }
     out
 }
