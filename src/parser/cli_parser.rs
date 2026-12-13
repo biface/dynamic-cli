@@ -47,7 +47,7 @@ use crate::config::schema::{
     ArgumentDefinition, ArgumentType, CommandDefinition, OptionDefinition,
 };
 use crate::error::{ParseError, Result};
-use crate::parser::globals::{is_short_flag, GlobalValues};
+use crate::parser::globals::{display_flag, is_short_flag, GlobalValues};
 use crate::parser::type_parser;
 use std::collections::HashMap;
 
@@ -759,11 +759,7 @@ impl<'a> CliParser<'a> {
         for option in &self.definition.options {
             if option.required && !result.contains_key(&option.name) {
                 return Err(ParseError::missing_option(
-                    &option
-                        .long
-                        .clone()
-                        .or(option.short.clone())
-                        .unwrap_or_default(),
+                    &display_flag(option),
                     &self.definition.name,
                 )
                 .into());

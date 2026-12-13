@@ -290,21 +290,25 @@ pub enum ParseError {
 
     /// Missing required option
     ///
+    /// `option` is the flag as the user types it, dashes included:
+    /// `--output`, or `-o` for an option without a long form.
+    ///
     /// # Example
     ///
     /// ```
     /// use dynamic_cli::error::ParseError;
     ///
     /// let error = ParseError::MissingOption {
-    ///     option: "output".to_string(),
+    ///     option: "--output".to_string(),
     ///     command: "export".to_string(),
     ///     suggestion: Some("Run --help export to see required options.".to_string()),
     /// };
     /// let msg = format!("{}", error);
-    /// assert!(msg.contains("output"));
+    /// assert!(msg.contains("Missing required option: --output"));
     /// ```
-    #[error("Missing required option: --{option} for command '{command}'")]
+    #[error("Missing required option: {option} for command '{command}'")]
     MissingOption {
+        /// The flag, dashes included (`--output`, `-o`)
         option: String,
         command: String,
         /// Actionable hint surfaced to the user (not part of the Display string)
@@ -1159,14 +1163,16 @@ impl ParseError {
 
     /// Create a missing option error with a help hint
     ///
-    /// The suggestion automatically refers the user to `--help <command>`.
+    /// `option` is the flag as the user types it, dashes included
+    /// (`--output`, or `-o` for an option without a long form). The
+    /// suggestion automatically refers the user to `--help <command>`.
     ///
     /// # Example
     ///
     /// ```
     /// use dynamic_cli::error::ParseError;
     ///
-    /// let error = ParseError::missing_option("output", "export");
+    /// let error = ParseError::missing_option("--output", "export");
     /// match error {
     ///     ParseError::MissingOption { suggestion, .. } => {
     ///         assert!(suggestion.is_some());
