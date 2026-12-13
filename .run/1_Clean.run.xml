@@ -1,5 +1,5 @@
 <component name="ProjectRunConfigurationManager">
-  <configuration default="false" name="1. Clean" type="CargoCommandRunConfiguration" factoryName="Cargo Command">
+  <configuration default="false" name="1_Clean" type="CargoCommandRunConfiguration" factoryName="Cargo Command">
     <option name="buildProfileId" value="dev" />
     <option name="command" value="clean" />
     <option name="workingDirectory" value="file://$PROJECT_DIR$" />
@@ -13,7 +13,6 @@
     <option name="backtrace" value="SHORT" />
     <option name="isRedirectInput" value="false" />
     <option name="redirectInputPath" value="" />
-    <method v="2">
-    </method>
+    <method v="2" />
   </configuration>
 </component>
