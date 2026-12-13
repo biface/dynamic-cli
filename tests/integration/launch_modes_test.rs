@@ -21,12 +21,22 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 /// Path of the `task_runner` example, built on first use
+///
+/// The example is built in its own target directory, under the one
+/// Cargo gives integration tests for scratch files. Building it in the
+/// main `target/` would mix its artifacts with the outer build's: under
+/// `cargo llvm-cov`, which passes `--target-dir` on its own command line
+/// but the instrumentation flags through the environment, the nested
+/// build would write instrumented artifacts where IDEs and plain
+/// `cargo test` read theirs. The instrumentation flags still reach the
+/// nested build, so the example's runs count in the coverage report.
 fn task_runner() -> &'static Path {
     static BINARY: OnceLock<PathBuf> = OnceLock::new();
     BINARY.get_or_init(|| {
         escargot::CargoBuild::new()
             .example("task_runner")
             .manifest_path(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
+            .target_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("launch_modes"))
             .run()
             .expect("building the task_runner example")
             .path()
