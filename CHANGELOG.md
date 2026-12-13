@@ -176,6 +176,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Maintenance
 
+- **End-to-end tests** ([#118](https://github.com/biface/dcli/issues/118)):
+  `tests/integration/global_options_test.rs` builds an application from
+  a YAML file declaring global options and runs it through `run_cli()`
+  and `run_script()` (before and after the command, in a chain, given
+  twice, required and missing, outside `choices`, colliding or
+  repeatable definitions rejected at `build()`).
+  `tests/integration/launch_modes_test.rs` runs the `task_runner`
+  example as a binary to test `CliApp::run()` in its three launch modes,
+  REPL lines piped on stdin. Each launch gets a temporary `HOME` and
+  `XDG_DATA_HOME`, so no test reads or writes the real history. New
+  dev-dependency: `escargot`.
 - **Control chain in RustRover** (#102): `.run/` holds shared run
   configurations, one per step — clean, check, build, fmt, clippy,
   test. Each runs the previous one first, so `6. Test` runs the whole
