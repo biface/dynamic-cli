@@ -23,6 +23,7 @@ Cargo.lock
 tarpaulin-report.html
 cobertura.xml
 lcov.info
+*.profraw
 
 # Benchmarks
 /target/criterion/
