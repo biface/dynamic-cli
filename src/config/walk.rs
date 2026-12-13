@@ -455,14 +455,22 @@ impl<'a> Cursor<'a> {
     }
 
     /// Candidates for a word at command level (or at the root), as typed
-    fn element_candidates(&self, with_arguments: bool) -> Vec<String> {
+    ///
+    /// With `argument_names`, every argument of the command is listed by
+    /// name first: the item reading names an argument whatever its order,
+    /// so the next positional argument alone would hide the others.
+    /// Without it, no argument is listed: the line reading takes argument
+    /// values, which have no name to offer.
+    fn element_candidates(&self, argument_names: bool) -> Vec<String> {
         let mut candidates = Vec::new();
+        if argument_names {
+            if let Some(command) = self.command {
+                candidates.extend(command.arguments.iter().map(|a| a.name.clone()));
+            }
+        }
         for next in self.next_elements() {
             match next {
                 Next::Command(command) => candidates.push(command.name.clone()),
-                Next::Argument(argument) if with_arguments => {
-                    candidates.push(argument.name.clone())
-                }
                 Next::Option(option) | Next::GlobalOption(option) => {
                     candidates.extend(flags_of(option))
                 }
@@ -1499,10 +1507,12 @@ global_options:
     fn item_unknown_word_lists_arguments_too() {
         let config = globals();
         let e = item_err(&config, "run sorce");
+        // Every argument by name, not only the first positional one.
         assert_eq!(
             e.candidates,
             strings(&[
                 "source",
+                "count",
                 "--output",
                 "-o",
                 "--detail",
