@@ -105,6 +105,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command, argument or option name widened the gap before the next
   column by its extra bytes. Every section (commands, arguments, options,
   global options, directives) now measures widths in characters.
+- **Syntax errors on repeatable options name the flag**
+  ([#119](https://github.com/biface/dcli/issues/119)): a repeatable
+  option given without a discriminant, or with `--flag=value`, was
+  reported under its `name` (`Option --output requires a discriminant`
+  for an option declared `long: out`, `--m` for a short-only option).
+  The message and its usage hint now show the flag as declared:
+  `Option --out requires a discriminant`, `Usage: -m <warn|note>
+  [key=value ...]`.
 
 ### Changed — Breaking
 

@@ -1984,6 +1984,50 @@ commands:
     }
 
     #[test]
+    fn test_repeatable_option_syntax_errors_display_the_flag_as_declared() {
+        let config = hints_config();
+        let cases = [
+            (
+                "export f --to a --out",
+                "Invalid command syntax: Option --out requires a discriminant\n\
+                 Hint: Usage: --out <csv|json> [key=value ...]",
+            ),
+            (
+                "tag -x a -m",
+                "Invalid command syntax: Option -m requires a discriminant\n\
+                 Hint: Usage: -m <warn|note> [key=value ...]",
+            ),
+            (
+                "export f --to a --out=csv",
+                "Invalid command syntax: Option --out is repeatable and does not \
+                 support --out=<value>\n\
+                 Hint: Usage: --out <csv|json> [key=value ...]",
+            ),
+        ];
+
+        for (line, message) in cases {
+            let args: Vec<String> = line.split_whitespace().map(String::from).collect();
+            let cli = CliInterface::new(hints_registry(&config), Box::new(TestContext::default()))
+                .run(args)
+                .unwrap_err();
+            let registry = hints_registry(&config);
+            let repl = crate::parser::ReplParser::new(&registry)
+                .parse_line_typed(line)
+                .unwrap_err();
+
+            assert!(
+                matches!(
+                    cli,
+                    DynamicCliError::Parse(ParseError::InvalidSyntax { .. })
+                ),
+                "line: {line}: {cli:?}"
+            );
+            assert_eq!(cli.to_string(), message, "line: {line}");
+            assert_eq!(repl.to_string(), message, "line: {line}");
+        }
+    }
+
+    #[test]
     fn test_too_many_arguments_hint_stays_at_command_level() {
         let config = hints_config();
         let error = CliInterface::new(hints_registry(&config), Box::new(TestContext::default()))
