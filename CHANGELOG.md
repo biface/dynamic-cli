@@ -186,9 +186,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   example as a binary to test `CliApp::run()` in its three launch modes,
   REPL lines piped on stdin. Each launch gets a temporary `HOME` and
   `XDG_DATA_HOME`, so no test reads or writes the real history. The
-  example is built in its own target directory, under
-  `CARGO_TARGET_TMPDIR`, so the nested build never mixes its artifacts
-  with those of the outer one. New dev-dependency: `escargot`.
+  example is built in the outer build's target directory with its
+  features, so the nested build only adds the example and its runs
+  count in `cargo llvm-cov`. New dev-dependency: `escargot`.
 - **Control chain in RustRover** (#102): `.run/` holds shared run
   configurations, one per step — clean, check, build, fmt, clippy,
   test. Each runs the previous one first, so `6. Test` runs the whole
