@@ -19,6 +19,8 @@ Un framework Rust puissant pour créer des applications CLI et REPL configurable
 - **📝 Piloté par Configuration** : Définissez commandes, arguments et options en YAML/JSON
 - **🔄 Modes CLI, REPL & Lots** : Ligne de commande, interactif, et exécution scriptée par lots
 - **🔗 Chaînage de commandes** : Chaînez plusieurs commandes en une seule invocation, avec une politique `continue_on_failure` / `requires_success` par commande
+- **🌐 Options globales** : Des options qui s'appliquent à chaque commande d'une ligne et qu'aucune commande ne peut redéfinir
+- **❓ Aide détaillée** : Une aide qui descend jusqu'à un argument, une option, un discriminant ou une clé, et des indications d'erreur qui y renvoient
 - **⌨️ Saisie multi-lignes en REPL** : Terminez une ligne par `\` pour continuer une commande sur plusieurs lignes REPL, à la manière d'un shell
 - **🛡️ Contrôles de cohérence handler/config** : Les handlers peuvent déclarer leur attente sur `continue_on_failure`, vérifiée à l'enregistrement
 - **✅ Validation Automatique** : Vérification de type et validation de contraintes intégrées
@@ -39,15 +41,15 @@ Ajoutez à votre `Cargo.toml` :
 
 ```toml
 [dependencies]
-dynamic-cli = "0.10.0"
+dynamic-cli = "0.11.0"
 
 # Optionnel — plugins WASM sandboxés (voir Système de Plugins ci-dessous)
-# dynamic-cli = { version = "0.10.0", features = ["wasm-plugins"] }
+# dynamic-cli = { version = "0.11.0", features = ["wasm-plugins"] }
 ```
 
-> **Mise à jour depuis 0.9.x ?** Cargo considère un bump mineur en `0.x`
+> **Mise à jour depuis 0.10.x ?** Cargo considère un bump mineur en `0.x`
 > comme un changement incompatible au sens du semver, donc `cargo update`
-> seul ne récupérera pas `0.10.0` — augmentez explicitement la contrainte
+> seul ne récupérera pas `0.11.0` — augmentez explicitement la contrainte
 > de version. Cette release contient des changements incompatibles et
 > demande Rust 1.88 ou plus récent : les sections *Breaking* de
 > [`CHANGELOG.md`](CHANGELOG.md) détaillent chaque changement et sa
@@ -155,6 +157,51 @@ Commandes disponibles :
   saluer [nom] - Saluer quelqu'un
 monapp > :quit
 ```
+
+**Options globales** (v0.11.0+,
+[DD-034](https://github.com/biface/dcli/issues/105)) — les options déclarées
+dans `global_options` s'appliquent à chaque commande d'une ligne, commandes
+chaînées comprises, et aucune commande ne peut les redéfinir. Elles peuvent
+apparaître n'importe où sur la ligne ; les handlers les lisent avec
+`ParsedArgs::get_global()`. Lancée avec uniquement des options globales,
+l'application ouvre le REPL avec ces valeurs pour toute la session. Avec
+une option globale `--verbose` :
+
+```bash
+$ monapp --verbose saluer Alice     # CLI, verbeux
+$ monapp saluer Alice --verbose     # identique
+$ monapp --verbose                  # REPL, verbeux pour toute la session
+```
+
+Voir la section [Options globales](https://github.com/biface/dcli/wiki/R%C3%A9f%C3%A9rence-de-Syntaxe#options-globales)
+de la référence de syntaxe du wiki.
+
+**Aide détaillée** (v0.11.0+,
+[DD-033](https://github.com/biface/dcli/issues/104)) — l'aide d'une commande
+montre ce que déclare la configuration (éléments obligatoires, choix,
+règles de validation, options globales), et `--help <commande>
+<élément>...` décrit un argument, une option, un discriminant ou une clé.
+Les indications d'erreur désignent l'élément en cause :
+
+```bash
+$ monapp --help saluer --fort
+saluer --fort — Utiliser les majuscules
+
+USAGE:
+    saluer --fort
+
+DETAILS:
+    flags       --fort, -f
+    type        bool
+    required    no
+
+$ monapp saluer
+Error: Missing required argument: nom for command 'saluer'
+  ℹ Run --help saluer nom for this argument.
+```
+
+Voir la page [Aide](https://github.com/biface/dcli/wiki/Aide) du wiki, qui
+couvre aussi les formatters personnalisés (`HelpTarget`, `format_item()`).
 
 **Directives du REPL** (v0.10.0+,
 [DA-030](https://github.com/biface/dcli/issues/92)) — les actions du framework commencent
@@ -277,7 +324,7 @@ coexistent tous dans la même application — la configuration YAML reste
 la seule source de vérité des définitions de commandes, quel que soit le
 mécanisme.
 
-**[Guide complet des plugins →](https://github.com/biface/dcli/wiki/PLUGIN_GUIDE.fr)** (wiki) — les plugins
+**[Guide complet des plugins →](https://github.com/biface/dcli/wiki/Guide-des-Plugins)** (wiki) — les plugins
 intégrés, le contrat ABI WASM complet pour les auteurs de plugins tiers,
 un exemple concret, et la décision d'architecture associée
 ([DA-021](https://github.com/biface/dcli/issues/10)).
@@ -289,7 +336,8 @@ un exemple concret, et la décision d'architecture associée
 - **[Référence API](https://docs.rs/dynamic-cli)** - Documentation API complète
 - **[Référence de syntaxe de la configuration](https://github.com/biface/dcli/wiki/R%C3%A9f%C3%A9rence-de-Syntaxe)** - Structure du fichier de configuration (wiki)
 - **[Guide des plugins](https://github.com/biface/dcli/wiki/Guide-des-Plugins)** - Plugins statiques, intégrés et WASM (wiki)
-- **[Directives du REPL](https://github.com/biface/dcli/wiki/Directives-REPL** - `:help`, `:load`, `:quit`, `:exit` et comment les renommer (wiki)
+- **[Aide](https://github.com/biface/dcli/wiki/Aide)** - Aide de l'application, des commandes et des éléments, indications d'erreur, formatters personnalisés (wiki)
+- **[Directives du REPL](https://github.com/biface/dcli/wiki/Directives-REPL)** - `:help`, `:load`, `:quit`, `:exit` et comment les renommer (wiki)
 - **[Exemples](examples/README.md)** - Exemples fonctionnels et échantillons de code
 - **[Guide de Contribution](CONTRIBUTING.fr.md)** - Comment contribuer au projet
 
@@ -466,4 +514,4 @@ Si vous trouvez dynamic-cli utile, veuillez :
 - 📢 **Partager** avec d'autres qui pourraient le trouver utile
 - 📝 **Écrire** un article de blog ou un tutoriel !
 
-**Dernière mise à jour** : 2026-08-23
+**Dernière mise à jour** : 2026-12-13

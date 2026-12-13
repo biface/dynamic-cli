@@ -167,6 +167,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REPL as in CLI mode. The CLI only reads `--help` as the first
   argument; `-h` and `<command> --help` are REPL forms. A new "Help
   Forms" section lists what each mode recognises.
+- **Wiki and README for v0.11.0**
+  ([#114](https://github.com/biface/dcli/issues/114)): the syntax
+  reference describes the rules of global options (configuration,
+  position, chaining, REPL launch values, `get_global()`) and the use of
+  repeatable options in the REPL, and publishes the abstract structure and
+  the CLI syntax in EBNF. A new Help page covers application, command and
+  item help, the forms of each mode, error hints and `HelpTarget` for
+  custom formatters. The READMEs present global options and item help,
+  and link to the new page. English and French aligned.
 - **`task_runner` example declares global options**
   ([#118](https://github.com/biface/dcli/issues/118)): `--quiet` /
   `-q` silences the confirmations of `add`, `complete`, `delete` and
