@@ -8,6 +8,9 @@
 //! - Business logic implementation
 //! - A repeatable option with sub-parameters (`add --notify`), one of them
 //!   marked `secure: true` and kept out of the REPL history
+//! - Global options read by every handler: `--quiet` / `-q` silences the
+//!   confirmations, `--style` picks the priority markers of `list`
+//!   (`emoji`, the default, or `ascii`)
 //!
 //! # Usage
 //!
@@ -15,11 +18,16 @@
 //! # REPL mode
 //! cargo run --example task_runner
 //!
+//! # REPL mode, every line using the ASCII markers
+//! cargo run --example task_runner -- --style ascii
+//!
 //! # CLI mode
 //! cargo run --example task_runner -- add "Write documentation" --priority high
 //! cargo run --example task_runner -- add "Ship" --notify email to=me@example.org
 //! cargo run --example task_runner -- list
 //! cargo run --example task_runner -- complete 1
+//! cargo run --example task_runner -- -q add "Quiet task"
+//! cargo run --example task_runner -- --style ascii add "Ship" list
 //! ```
 
 use dynamic_cli::context::downcast_mut;
@@ -88,13 +96,16 @@ impl Task {
         }
     }
 
-    /// Format task for display
-    fn format(&self) -> String {
+    /// Format task for display, with emoji or ASCII priority markers
+    fn format(&self, ascii: bool) -> String {
         let status = if self.completed { "✓" } else { " " };
-        let priority = match self.priority {
-            Priority::High => "🔴",
-            Priority::Medium => "🟡",
-            Priority::Low => "🟢",
+        let priority = match (self.priority, ascii) {
+            (Priority::High, false) => "🔴",
+            (Priority::Medium, false) => "🟡",
+            (Priority::Low, false) => "🟢",
+            (Priority::High, true) => "[H]",
+            (Priority::Medium, true) => "[M]",
+            (Priority::Low, true) => "[L]",
         };
         format!(
             "[{}] {} {} - {}",
@@ -251,6 +262,20 @@ struct TaskStats {
 }
 
 // ============================================================================
+// GLOBAL OPTIONS
+// ============================================================================
+
+/// `--quiet` given on the line, or when the REPL was launched
+fn is_quiet(args: &ParsedArgs) -> bool {
+    args.get_global("quiet") == Some("true")
+}
+
+/// `--style ascii` given; `emoji` is the default of the configuration
+fn ascii_markers(args: &ParsedArgs) -> bool {
+    args.get_global("style") == Some("ascii")
+}
+
+// ============================================================================
 // COMMAND HANDLERS
 // ============================================================================
 
@@ -311,6 +336,9 @@ impl CommandHandler for AddCommand {
         // Add task
         let id = ctx.add_task(description.to_string(), priority, notifications.clone());
 
+        if is_quiet(args) {
+            return Ok(());
+        }
         println!("✓ Task added with ID {}: {}", id, description);
         println!("  Priority: {}", priority.as_str());
         for notification in &notifications {
@@ -358,8 +386,9 @@ impl CommandHandler for ListCommand {
         }
         println!("{}", "=".repeat(60));
 
+        let ascii = ascii_markers(args);
         for task in &tasks {
-            println!("  [{}] {}", task.id, task.format());
+            println!("  [{}] {}", task.id, task.format(ascii));
             for notification in &task.notifications {
                 println!("        notify: {}", notification);
             }
@@ -407,7 +436,9 @@ impl CommandHandler for CompleteCommand {
 
         ctx.complete_task(id)?;
 
-        println!("✓ Task {} completed: {}", id, description);
+        if !is_quiet(args) {
+            println!("✓ Task {} completed: {}", id, description);
+        }
 
         Ok(())
     }
@@ -436,7 +467,9 @@ impl CommandHandler for DeleteCommand {
 
         let description = ctx.delete_task(id)?;
 
-        println!("✓ Task {} deleted: {}", id, description);
+        if !is_quiet(args) {
+            println!("✓ Task {} deleted: {}", id, description);
+        }
 
         Ok(())
     }
@@ -446,7 +479,7 @@ impl CommandHandler for DeleteCommand {
 struct ClearCommand;
 
 impl CommandHandler for ClearCommand {
-    fn execute(&self, context: &mut dyn ExecutionContext, _args: &ParsedArgs) -> Result<()> {
+    fn execute(&self, context: &mut dyn ExecutionContext, args: &ParsedArgs) -> Result<()> {
         let ctx = downcast_mut::<TaskRunnerContext>(context).ok_or_else(|| {
             DynamicCliError::Execution(dynamic_cli::error::ExecutionError::ContextDowncastFailed {
                 expected_type: "TaskRunnerContext".to_string(),
@@ -456,6 +489,9 @@ impl CommandHandler for ClearCommand {
 
         let count = ctx.clear_completed();
 
+        if is_quiet(args) {
+            return Ok(());
+        }
         if count == 0 {
             println!("No completed tasks to clear.");
         } else {

@@ -167,6 +167,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REPL as in CLI mode. The CLI only reads `--help` as the first
   argument; `-h` and `<command> --help` are REPL forms. A new "Help
   Forms" section lists what each mode recognises.
+- **`task_runner` example declares global options**
+  ([#118](https://github.com/biface/dcli/issues/118)): `--quiet` /
+  `-q` silences the confirmations of `add`, `complete`, `delete` and
+  `clear`; `--style` (`emoji` by default, or `ascii`) picks the priority
+  markers of `list`. `task_runner --style ascii` opens the REPL with
+  that value for the whole session. `examples/README.md` lists both.
 
 ### Maintenance
 
