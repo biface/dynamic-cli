@@ -112,11 +112,18 @@ Complete task management system with priorities.
   per recipient (`email to=...`, `webhook url=... [token=...]`)
 - `secure: true` sub-parameter: a line holding a webhook `token` is kept
   out of the REPL history
+- Global options, read by every handler: `--quiet` / `-q` silences the
+  confirmations, `--style ascii` replaces the emoji priority markers of
+  `list`. Given alone at launch, they open the REPL and apply to the
+  whole session
 
 **Usage:**
 ```bash
 # REPL mode
 cargo run --example task_runner
+
+# REPL mode, ASCII markers for the whole session
+cargo run --example task_runner -- --style ascii
 
 # CLI mode
 cargo run --example task_runner -- add "Write documentation" --priority high
@@ -124,6 +131,7 @@ cargo run --example task_runner -- add "Fix bug #123" --priority medium
 cargo run --example task_runner -- list
 cargo run --example task_runner -- complete 0
 cargo run --example task_runner -- stats
+cargo run --example task_runner -- -q add "Quiet task"
 ```
 
 **Example session:**
@@ -201,6 +209,7 @@ The expression `(5 + 4) * 3` is then written as follows: `5 4 + 3 *` or even `3 
 | **Validation**         | Basic      | Path validation | Advanced     |
 | **Error Handling**     | ✓          | ✓               | ✓            |
 | **Options/Flags**      | -          | ✓               | ✓            |
+| **Global Options**     | -          | -               | ✓            |
 | **Formatted Output**   | ✓          | ✓               | ✓            |
 | **State Persistence**  | History    | Statistics      | Task list    |
 
