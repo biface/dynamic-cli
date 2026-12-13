@@ -160,6 +160,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `option` field, must use the flag with its dashes instead of the bare
   name.
 
+### Documentation
+
+- **Help forms per mode** ([#113](https://github.com/biface/dcli/issues/113)):
+  the `interface` module docs said that `--help` and `-h` work in the
+  REPL as in CLI mode. The CLI only reads `--help` as the first
+  argument; `-h` and `<command> --help` are REPL forms. A new "Help
+  Forms" section lists what each mode recognises.
+
 ### Maintenance
 
 - **Control chain in RustRover** (#102): `.run/` holds shared run
