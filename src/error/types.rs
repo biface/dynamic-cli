@@ -275,7 +275,7 @@ pub enum ParseError {
     /// let error = ParseError::MissingArgument {
     ///     argument: "filename".to_string(),
     ///     command: "process".to_string(),
-    ///     suggestion: Some("Run --help process to see required arguments.".to_string()),
+    ///     suggestion: Some("Run --help process filename for this argument.".to_string()),
     /// };
     /// let msg = format!("{}", error);
     /// assert!(msg.contains("filename"));
@@ -301,7 +301,7 @@ pub enum ParseError {
     /// let error = ParseError::MissingOption {
     ///     option: "--output".to_string(),
     ///     command: "export".to_string(),
-    ///     suggestion: Some("Run --help export to see required options.".to_string()),
+    ///     suggestion: Some("Run --help export --output for this option.".to_string()),
     /// };
     /// let msg = format!("{}", error);
     /// assert!(msg.contains("Missing required option: --output"));
@@ -398,7 +398,7 @@ pub enum ParseError {
     ///     discriminant: "csv".to_string(),
     ///     key: "compression".to_string(),
     ///     valid_keys: vec!["file".to_string(), "resolution".to_string()],
-    ///     suggestion: Some("Run --help export to see valid keys for --output csv.".to_string()),
+    ///     suggestion: Some("Run --help export --output csv to see the valid keys.".to_string()),
     /// };
     /// let msg = format!("{}", error);
     /// assert!(msg.contains("compression"));
@@ -425,7 +425,7 @@ pub enum ParseError {
     ///     option: "output".to_string(),
     ///     discriminant: "csv".to_string(),
     ///     key: "file".to_string(),
-    ///     suggestion: Some("Run --help export to see required keys for --output csv.".to_string()),
+    ///     suggestion: Some("Run --help export --output csv to see the required keys.".to_string()),
     /// };
     /// let msg = format!("{}", error);
     /// assert!(msg.contains("file"));
@@ -455,7 +455,7 @@ pub enum ParseError {
     ///     option: "output".to_string(),
     ///     value: "xml".to_string(),
     ///     valid_choices: vec!["csv".to_string(), "plot".to_string()],
-    ///     suggestion: Some("Run --help export to see valid --output kinds.".to_string()),
+    ///     suggestion: Some("Run --help export --output to see the valid kinds.".to_string()),
     /// };
     /// let msg = format!("{}", error);
     /// assert!(msg.contains("xml"));
@@ -1138,7 +1138,8 @@ impl ParseError {
 
     /// Create a missing argument error with a help hint
     ///
-    /// The suggestion automatically refers the user to `--help <command>`.
+    /// The suggestion refers the user to the help of the argument,
+    /// `--help <command> <argument>`.
     ///
     /// # Example
     ///
@@ -1157,7 +1158,9 @@ impl ParseError {
         Self::MissingArgument {
             argument: argument.to_string(),
             command: command.to_string(),
-            suggestion: Some(format!("Run --help {command} to see required arguments.")),
+            suggestion: Some(format!(
+                "Run --help {command} {argument} for this argument."
+            )),
         }
     }
 
@@ -1165,7 +1168,8 @@ impl ParseError {
     ///
     /// `option` is the flag as the user types it, dashes included
     /// (`--output`, or `-o` for an option without a long form). The
-    /// suggestion automatically refers the user to `--help <command>`.
+    /// suggestion refers the user to the help of the option,
+    /// `--help <command> <flag>`.
     ///
     /// # Example
     ///
@@ -1175,7 +1179,10 @@ impl ParseError {
     /// let error = ParseError::missing_option("--output", "export");
     /// match error {
     ///     ParseError::MissingOption { suggestion, .. } => {
-    ///         assert!(suggestion.is_some());
+    ///         assert_eq!(
+    ///             suggestion.as_deref(),
+    ///             Some("Run --help export --output for this option.")
+    ///         );
     ///     }
     ///     _ => panic!("wrong variant"),
     /// }
@@ -1184,7 +1191,7 @@ impl ParseError {
         Self::MissingOption {
             option: option.to_string(),
             command: command.to_string(),
-            suggestion: Some(format!("Run --help {command} to see required options.")),
+            suggestion: Some(format!("Run --help {command} {option} for this option.")),
         }
     }
 
