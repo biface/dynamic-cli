@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [0.11.0] "Fine Print" - 2026-12-14
+
+**Theme**: Granular Help — help down to each option, argument and
+sub-parameter, global options that work
+**Decisions**: [DA-032](https://github.com/biface/dcli/issues/103),
+[DD-033](https://github.com/biface/dcli/issues/104),
+[DD-034](https://github.com/biface/dcli/issues/105)
 
 ### Added
 
@@ -1381,7 +1387,7 @@ dynamic-cli/
 | **0.8.0**  | CLI: repeatable commands      | Multi-command chaining                                   | —         | ✅ Released      |
 | **0.9.0**  | Framework Hardening           | REPL multi-line input, fault-tolerance check             | —         | ✅ Released      |
 | **0.10.0** | Checkpoint: stabilize version | REPL directives, API cleanup, reference docs on the wiki | —         | ✅ Released      |
-| **0.11.0** | Granular Help                 | Option- and argument-level help                          | —         | 🔵 Planned       |
+| **0.11.0** | Granular Help                 | Item-level help, global options                          | —         | ✅ Released      |
 | **0.12.0** | Guided REPL                   | Input help for commands with many options                | —         | 🔵 Planned       |
 | **0.13.0** | Localised Interface           | Framework messages translated from the configuration     | —         | 🔵 Planned       |
 |    ...     | ...                           | ...                                                      | —         | ...              |
@@ -1452,6 +1458,6 @@ at your option.
 
 ---
 
-**Last Updated**: 2026-10-11  
-**Current Version**: 0.10.0  
-**Next Release**: 0.11.0 (milestone `v0.11.0 · Granular Help`)
+**Last Updated**: 2026-12-14  
+**Current Version**: 0.11.0  
+**Next Release**: 0.12.0 (milestone `v0.12.0 · Guided REPL`)
