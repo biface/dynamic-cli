@@ -88,7 +88,14 @@ impl Launch {
 /// Runs from the crate root, where the example finds its configuration
 /// (`examples/configs/task_runner.yaml`).
 fn launch(args: &[&str], stdin: &str) -> Launch {
-    let data = tempfile::tempdir().unwrap();
+    launch_in(tempfile::tempdir().unwrap(), args, stdin)
+}
+
+/// Launch `task_runner` like [`launch`], with `data` as the data directory
+///
+/// Passing the `data` of a previous launch replays a later session of the
+/// same user.
+fn launch_in(data: tempfile::TempDir, args: &[&str], stdin: &str) -> Launch {
     let mut child = Command::new(task_runner())
         .args(args)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -145,6 +152,26 @@ fn exit_leaves_without_writing_the_history() {
         run.output()
     );
     assert!(!run.history().exists());
+}
+
+#[test]
+fn the_next_session_reads_the_history_back() {
+    let first = launch(&[], "list\n:quit\n");
+    assert!(first.success, "{}", first.output());
+
+    // Same data directory: the REPL reads the history when the session
+    // starts, so `:quit` writes back the previous lines with the new one.
+    let second = launch_in(first.data, &[], "add docs\n:quit\n");
+    assert!(second.success, "{}", second.output());
+
+    let history = std::fs::read_to_string(second.history()).unwrap();
+    let lines: Vec<&str> = history.lines().collect();
+    let list = lines.iter().position(|l| *l == "list");
+    let add = lines.iter().position(|l| *l == "add docs");
+    assert!(
+        matches!((list, add), (Some(l), Some(a)) if l < a),
+        "{history}"
+    );
 }
 
 // ============================================================================

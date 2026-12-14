@@ -79,6 +79,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Run --help export --to for this option.` Hints name an option by
   its flag (long, else short), no longer by its `name`. The hint of
   `TooManyArguments` still points at the command.
+- **REPL history read when the session starts**
+  ([#100](https://github.com/biface/dcli/issues/100)):
+  `ReplInterface::new()` no longer reads the history file nor creates
+  its directory; `run()` does both when the session starts. Running a
+  REPL behaves as before, `CliBuilder` and `CliApp` included; a
+  `ReplInterface` built and never run leaves the file system untouched.
 
 ### Fixed
 
@@ -182,6 +188,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `clear`; `--style` (`emoji` by default, or `ascii`) picks the priority
   markers of `list`. `task_runner --style ascii` opens the REPL with
   that value for the whole session. `examples/README.md` lists both.
+- **History and the umask** ([#100](https://github.com/biface/dcli/issues/100)):
+  the `ReplInterface` docs note that on Unix, rustyline sets the
+  process-wide umask to `0o177` while it writes the history file, so a
+  directory another thread creates in that window cannot be entered.
 
 ### Maintenance
 
@@ -198,6 +208,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   example is built in the outer build's target directory with its
   features, so the nested build only adds the example and its runs
   count in `cargo llvm-cov`. New dev-dependency: `escargot`.
+- **REPL tests stay out of the real data directory**
+  ([#100](https://github.com/biface/dcli/issues/100)): with the history
+  read by `run()`, the unit tests that build a `ReplInterface` no longer
+  create `~/.local/share/{test,myapp,rpn}`. The history-file tests use a
+  temporary path and stay serialized while rustyline sets the umask. A
+  launch test checks that a second session reads back the history of the
+  first.
 - **Control chain in RustRover** (#102): `.run/` holds shared run
   configurations, one per step — clean, check, build, fmt, clippy,
   test. Each runs the previous one first, so `6. Test` runs the whole
