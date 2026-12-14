@@ -1,6 +1,6 @@
 <component name="ProjectRunConfigurationManager">
   <configuration default="false" name="7_Coverage" type="CargoCommandRunConfiguration" factoryName="Cargo Command">
-    <option name="command" value="llvm-cov --all-features" />
+    <option name="command" value="llvm-cov --all-features --lcov --output-path lcov.info" />
     <option name="workingDirectory" value="file://$PROJECT_DIR$" />
     <envs />
     <option name="emulateTerminal" value="true" />
