@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["ParsedValue"],"struct":["CliParser","OptionOccurrence"]};
+window.SIDEBAR_ITEMS = {"enum":["Overflow","ParsedValue"],"fn":["check_choices","read_long_value","read_short_value"],"struct":["CliParser","OptionOccurrence"]};

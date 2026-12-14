@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["CliApp","CliBuilder"]};
+window.SIDEBAR_ITEMS = {"enum":["LaunchMode"],"struct":["CliApp","CliBuilder"]};

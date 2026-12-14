@@ -131,7 +131,7 @@
 <a href=#131 id=131 data-nosnippet>131</a></span><span class="kw">pub use </span>registry::CommandRegistry;
 <a href=#132 id=132 data-nosnippet>132</a>
 <a href=#133 id=133 data-nosnippet>133</a><span class="comment">// Parser types
-<a href=#134 id=134 data-nosnippet>134</a></span><span class="kw">pub use </span>parser::{CliParser, ParsedArgs, ParsedCommand, ReplParser};
+<a href=#134 id=134 data-nosnippet>134</a></span><span class="kw">pub use </span>parser::{CliParser, ParsedArgs, ParsedCommand, ParsedTypedCommand, ReplParser};
 <a href=#135 id=135 data-nosnippet>135</a>
 <a href=#136 id=136 data-nosnippet>136</a><span class="comment">// Validator functions
 <a href=#137 id=137 data-nosnippet>137</a></span><span class="kw">pub use </span>validator::{validate_file_exists, validate_file_extension, validate_range};
@@ -143,7 +143,7 @@
 <a href=#143 id=143 data-nosnippet>143</a></span><span class="kw">pub use </span>builder::{CliApp, CliBuilder};
 <a href=#144 id=144 data-nosnippet>144</a>
 <a href=#145 id=145 data-nosnippet>145</a><span class="comment">// Helper system
-<a href=#146 id=146 data-nosnippet>146</a></span><span class="kw">pub use </span>help::{DefaultHelpFormatter, HelpFormatter};
+<a href=#146 id=146 data-nosnippet>146</a></span><span class="kw">pub use </span>help::{DefaultHelpFormatter, HelpFormatter, HelpTarget};
 <a href=#147 id=147 data-nosnippet>147</a>
 <a href=#148 id=148 data-nosnippet>148</a><span class="comment">// Plugin system
 <a href=#149 id=149 data-nosnippet>149</a></span><span class="attr">#[cfg(feature = <span class="string">"wasm-plugins"</span>)]
@@ -181,7 +181,7 @@
 <a href=#181 id=181 data-nosnippet>181</a>/// // - CommandHandler, AsyncCommandHandler
 <a href=#182 id=182 data-nosnippet>182</a>/// // - DynamicCliError, Result
 <a href=#183 id=183 data-nosnippet>183</a>/// // - CommandRegistry
-<a href=#184 id=184 data-nosnippet>184</a>/// // - ParsedCommand, CliParser, ReplParser
+<a href=#184 id=184 data-nosnippet>184</a>/// // - ParsedCommand, ParsedTypedCommand, CliParser, ReplParser
 <a href=#185 id=185 data-nosnippet>185</a>/// // - validate_file_exists, validate_file_extension, validate_range
 <a href=#186 id=186 data-nosnippet>186</a>/// // - Common config types (ArgumentType, CommandsConfig)
 <a href=#187 id=187 data-nosnippet>187</a>/// // - CliBuilder, CliApp
@@ -204,7 +204,7 @@
 <a href=#204 id=204 data-nosnippet>204</a>    </span><span class="kw">pub use </span><span class="kw">crate</span>::registry::CommandRegistry;
 <a href=#205 id=205 data-nosnippet>205</a>
 <a href=#206 id=206 data-nosnippet>206</a>    <span class="comment">// Parsing
-<a href=#207 id=207 data-nosnippet>207</a>    </span><span class="kw">pub use </span><span class="kw">crate</span>::parser::{CliParser, ParsedArgs, ParsedCommand, ReplParser};
+<a href=#207 id=207 data-nosnippet>207</a>    </span><span class="kw">pub use </span><span class="kw">crate</span>::parser::{CliParser, ParsedArgs, ParsedCommand, ParsedTypedCommand, ReplParser};
 <a href=#208 id=208 data-nosnippet>208</a>
 <a href=#209 id=209 data-nosnippet>209</a>    <span class="comment">// Validation
 <a href=#210 id=210 data-nosnippet>210</a>    </span><span class="kw">pub use </span><span class="kw">crate</span>::validator::{validate_file_exists, validate_file_extension, validate_range};
@@ -216,7 +216,7 @@
 <a href=#216 id=216 data-nosnippet>216</a>    </span><span class="kw">pub use </span><span class="kw">crate</span>::builder::{CliApp, CliBuilder};
 <a href=#217 id=217 data-nosnippet>217</a>
 <a href=#218 id=218 data-nosnippet>218</a>    <span class="comment">// Help system — re-exported so framework users need only `use dynamic_cli::prelude::*`
-<a href=#219 id=219 data-nosnippet>219</a>    </span><span class="kw">pub use </span><span class="kw">crate</span>::help::{DefaultHelpFormatter, HelpFormatter};
+<a href=#219 id=219 data-nosnippet>219</a>    </span><span class="kw">pub use </span><span class="kw">crate</span>::help::{DefaultHelpFormatter, HelpFormatter, HelpTarget};
 <a href=#220 id=220 data-nosnippet>220</a>
 <a href=#221 id=221 data-nosnippet>221</a>    <span class="comment">// Plugin system
 <a href=#222 id=222 data-nosnippet>222</a>    </span><span class="attr">#[cfg(feature = <span class="string">"wasm-plugins"</span>)]

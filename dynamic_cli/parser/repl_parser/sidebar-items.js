@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["ParsedCommand","ReplParser"]};
+window.SIDEBAR_ITEMS = {"struct":["ParsedCommand","ParsedTypedCommand","ReplParser"]};

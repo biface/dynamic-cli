@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Expect","Flag","Next","Position"],"fn":["after_flag","flags_of","item_flag","line_element","resolve_item","resolve_line"],"struct":["Cursor","FoundOption","Occurrence","Resolution","Unresolved"]};
