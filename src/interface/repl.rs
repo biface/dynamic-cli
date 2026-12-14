@@ -2817,6 +2817,27 @@ mod tests {
     }
 
     #[test]
+    fn test_load_history_creates_directory_and_reads_saved_lines() {
+        let _lock = history_file_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app").join("history");
+
+        let mut first = repl_with(None, None);
+        first.history_path = Some(path.clone());
+        first.load_history();
+        assert!(path.parent().unwrap().is_dir());
+        assert_eq!(history_len(&first), 0);
+        assert!(first.handle_line("test").is_ok());
+        first.end_session(true);
+
+        let mut second = repl_with(None, None);
+        second.history_path = Some(path);
+        assert_eq!(history_len(&second), 0);
+        second.load_history();
+        assert_eq!(history_len(&second), 1);
+    }
+
+    #[test]
     fn test_drop_does_not_write_history_file() {
         let _lock = history_file_lock();
         let dir = tempfile::tempdir().unwrap();

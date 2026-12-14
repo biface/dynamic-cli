@@ -212,9 +212,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#100](https://github.com/biface/dcli/issues/100)): with the history
   read by `run()`, the unit tests that build a `ReplInterface` no longer
   create `~/.local/share/{test,myapp,rpn}`. The history-file tests use a
-  temporary path and stay serialized while rustyline sets the umask. A
-  launch test checks that a second session reads back the history of the
-  first.
+  temporary path and stay serialized while rustyline sets the umask; one
+  of them loads a saved history into a new REPL. A launch test checks
+  that a second session reads back the history of the first.
 - **Control chain in RustRover** (#102): `.run/` holds shared run
   configurations, one per step — clean, check, build, fmt, clippy,
   test. Each runs the previous one first, so `6. Test` runs the whole
