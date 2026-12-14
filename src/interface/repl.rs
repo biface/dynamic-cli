@@ -330,11 +330,20 @@ impl Validator for DcliHelper {}
 /// - Linux/macOS: `~/.local/share/<app_name>/history`
 /// - Windows:     `%LOCALAPPDATA%\<app_name>\history`
 ///
-/// The history file is read when the REPL starts. During the session, new
-/// entries are kept in memory; the file is written only when the session
-/// ends with `:quit` or end of input (Ctrl-D). Leaving with `:exit`, an
-/// input error, a handler that exits the process, a panic or a signal
-/// leaves the file as it was at startup.
+/// The history file is read when [`run()`](Self::run) starts, its
+/// directory being created then if needed; [`new()`](Self::new) does not
+/// touch the file system. During the session, new entries are kept in
+/// memory; the file is written only when the session ends with `:quit` or
+/// end of input (Ctrl-D). Leaving with `:exit`, an input error, a handler
+/// that exits the process, a panic or a signal leaves the file as it was
+/// at startup.
+///
+/// On Unix, rustyline sets the process-wide umask to `0o177` while it
+/// writes the history file, then restores it. A file or directory that
+/// another thread of the application creates during that window gets
+/// those restricted permissions: a directory created then (mode `0o600`)
+/// cannot be entered. An application whose other threads create files
+/// should not do so while the REPL is leaving with `:quit` or Ctrl-D.
 ///
 /// Lines holding a value for a `secure: true` argument, or for a
 /// `secure: true` sub-parameter of a repeatable option, are never added to
@@ -504,7 +513,9 @@ impl ReplInterface {
         // Determine history file path using the prompt as the app name.
         let history_path = Self::get_history_path(&prompt);
 
-        let mut repl = Self {
+        // The history file is read by run(), not here: building a REPL
+        // leaves the file system untouched.
+        Ok(Self {
             registry,
             context,
             prompt: format!("{}{}", prompt, prompt_suffix),
@@ -516,11 +527,7 @@ impl ReplInterface {
             prompt_multiline: None,
             directives,
             launch_globals: HashMap::new(),
-        };
-
-        repl.load_history();
-
-        Ok(repl)
+        })
     }
 
     /// Override the base segment of the continuation prompt shown while a
@@ -962,7 +969,9 @@ impl ReplInterface {
         dirs::data_local_dir().map(|data_dir| data_dir.join(app_name).join("history"))
     }
 
-    /// Load command history from file.
+    /// Load command history from file, creating its directory if needed.
+    ///
+    /// Called when the session starts, at the top of `run()`.
     fn load_history(&mut self) {
         if let Some(ref path) = self.history_path {
             if let Some(parent) = path.parent() {
@@ -1045,6 +1054,8 @@ impl ReplInterface {
     /// # }
     /// ```
     pub fn run(mut self) -> Result<()> {
+        self.load_history();
+
         let mut continuation_buffer: Vec<String> = Vec::new();
 
         loop {
@@ -2823,7 +2834,6 @@ mod tests {
     fn test_directive_lines_are_not_added_to_history() {
         colored::control::set_override(false);
         let mut repl = repl_with(Some(make_help_config()), None);
-        // `new()` loads the history file of the "test" prompt, if any.
         let before = history_len(&repl);
         for line in [":help", ":quit", ":exit", ":unknown"] {
             let _ = repl.handle_line(line);
